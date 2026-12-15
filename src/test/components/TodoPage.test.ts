@@ -14,6 +14,7 @@ import {
   listTodoAssignees,
   listTodos,
   listTodoHistory,
+  listTodoLabels,
   mutateTodo,
 } from '../../services/todoClient';
 import { Capability } from '../../../shared/authorizationCapabilities';
@@ -24,6 +25,8 @@ vi.mock('../../services/todoClient', () => ({
   listTodoAssignees: vi.fn(),
   listTodos: vi.fn(),
   listTodoHistory: vi.fn(),
+  listTodoLabels: vi.fn(),
+  createTodoLabel: vi.fn(),
   mutateTodo: vi.fn(),
   createTodo: vi.fn(),
   completeTodo: vi.fn(),
@@ -49,6 +52,7 @@ function data(): TodoList {
   return {
     members: [{ ...profile, allowedActions: [Capability.todoAssign] }],
     todos: [todo, { ...todo, todoId: 'second', title: 'Water plants' }],
+    labels: [],
   };
 }
 const cleanups: Array<() => void> = [];
@@ -97,6 +101,7 @@ async function fixture(path = '/todos', parent = false, list = data()) {
     kind: 'success',
     data: { members: list.members },
   });
+  vi.mocked(listTodoLabels).mockResolvedValue({ kind: 'success', data: { labels: [] } });
   const wrapper = mount(App, {
     attachTo: document.body,
     global: { plugins: [router], provide: { [sessionControllerKey as symbol]: session } },
@@ -394,8 +399,8 @@ describe('Todo corrections and history', () => {
       completedBy: { ...profile, displayName: 'Alex' },
     };
     vi.mocked(listTodoHistory)
-      .mockResolvedValueOnce({ kind: 'success', data: { todos: [completed, other] } })
-      .mockResolvedValueOnce({ kind: 'success', data: { todos: [other] } });
+      .mockResolvedValueOnce({ kind: 'success', data: { todos: [completed, other], labels: [] } })
+      .mockResolvedValueOnce({ kind: 'success', data: { todos: [other], labels: [] } });
     const { wrapper } = await fixture('/todos/history');
     const rows = wrapper.findAll('li');
     expect(rows[0].text()).toContain('Completed by Jamie');
@@ -417,7 +422,7 @@ describe('Todo corrections and history', () => {
   it('distinguishes read failure, retry and empty history', async () => {
     vi.mocked(listTodoHistory)
       .mockResolvedValueOnce(failure)
-      .mockResolvedValueOnce({ kind: 'success', data: { todos: [] } });
+      .mockResolvedValueOnce({ kind: 'success', data: { todos: [], labels: [] } });
     const { wrapper } = await fixture('/todos/history', true);
     expect(wrapper.get('[role=alert]').text()).toContain(messages.todos.historyFailed);
     expect(wrapper.text()).not.toContain(messages.todos.historyEmpty);
@@ -530,10 +535,10 @@ describe('Todo corrections and history', () => {
   it('blocks other history actions while saving and shows only current controls after refresh', async () => {
     const second = { ...completed, title: 'Feed the cat', todoId: 'other' };
     vi.mocked(listTodoHistory)
-      .mockResolvedValueOnce({ kind: 'success', data: { todos: [completed, second] } })
+      .mockResolvedValueOnce({ kind: 'success', data: { todos: [completed, second], labels: [] } })
       .mockResolvedValueOnce({
         kind: 'success',
-        data: { todos: [{ ...completed, version: 5 }, second] },
+        data: { todos: [{ ...completed, version: 5 }, second], labels: [] },
       });
     const { wrapper } = await fixture('/todos/history');
     const buttons = wrapper.findAll('.todo-more');
@@ -635,7 +640,7 @@ describe('Todo corrections and history', () => {
   it('never shows opaque ids or the former assignee as a fallback after a history reassignment', async () => {
     vi.mocked(listTodoHistory).mockResolvedValueOnce({
       kind: 'success',
-      data: { todos: [completed] },
+      data: { todos: [completed], labels: [] },
     });
     const { wrapper } = await fixture('/todos/history', true);
     vi.mocked(mutateTodo).mockResolvedValueOnce({

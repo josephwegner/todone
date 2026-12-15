@@ -117,8 +117,12 @@ export async function installSessionHttpFixture(
       if (path === TodoApi.list && route.request().method() === 'GET') {
         await route.fulfill({
           headers,
-          json: { members: [{ ...profile, allowedActions: [] }], todos: [] },
+          json: { members: [{ ...profile, allowedActions: [] }], todos: [], labels: [] },
         });
+        return;
+      }
+      if (path === TodoApi.labels && route.request().method() === 'GET') {
+        await route.fulfill({ headers, json: { labels: [] } });
         return;
       }
     }

@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import type { HistoricalTodo } from '../../shared/todoContract';
+import type { HistoricalTodo, TodoLabelOption } from '../../shared/todoContract';
 import { messages } from '../i18n/messages';
 import TodoActions from './TodoActions.vue';
 import TodoIdentity from './TodoIdentity.vue';
 
 const props = defineProps<{
   todos: HistoricalTodo[];
+  labels: TodoLabelOption[];
+  filtered: boolean;
   family: boolean;
   timezone: string;
   disabled: boolean;
@@ -18,6 +20,12 @@ const emit = defineEmits<{
   unavailable: [message: string];
 }>();
 const copy = messages.todos;
+const labelNames = computed(
+  () => new Map(props.labels.map((label) => [label.labelId, label.displayName])),
+);
+function labelName(todo: HistoricalTodo) {
+  return todo.labelId ? (labelNames.value.get(todo.labelId) ?? '') : '';
+}
 const formatter = computed(() => {
   const options: Intl.DateTimeFormatOptions = {
     year: 'numeric',
@@ -39,13 +47,16 @@ const formatter = computed(() => {
 <template>
   <p v-if="refreshing" role="status" class="status-region">{{ copy.refreshing }}</p>
   <div v-if="!todos.length" class="min-h-40">
-    <h3 class="page-heading text-xl">{{ copy.historyEmpty }}</h3>
-    <p class="body-secondary mt-2">{{ copy.historyHelp }}</p>
+    <h3 class="page-heading text-xl">
+      {{ filtered ? copy.filteredHistoryEmpty : copy.historyEmpty }}
+    </h3>
+    <p v-if="!filtered" class="body-secondary mt-2">{{ copy.historyHelp }}</p>
   </div>
   <ol v-else class="todo-rows">
     <li v-for="todo in todos" :key="todo.todoId" class="history-row">
       <div class="min-w-0">
         <h3 class="todo-title">{{ todo.title }}</h3>
+        <p v-if="labelName(todo)" class="todo-label">{{ labelName(todo) }}</p>
         <div class="history-meta body-secondary">
           <TodoIdentity v-if="family" :member="todo.assignee" />
           <p v-if="todo.archivedBy && todo.archivedAt">

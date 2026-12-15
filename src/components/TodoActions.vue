@@ -14,6 +14,7 @@ import { messages } from '../i18n/messages';
 import { mutateTodo } from '../services/todoClient';
 import { useSessionController } from '../session/injection';
 import TodoForm from './TodoForm.vue';
+import TodoLabelField from './TodoLabelField.vue';
 
 const props = defineProps<{
   todo: ActiveTodo | HistoricalTodo;
@@ -33,7 +34,8 @@ const busy = ref(false);
 const disabled = computed(() => busy.value || props.disabled || session.capabilitiesStale.value);
 const trigger = ref<globalThis.HTMLButtonElement | null>(null);
 const dialog = ref<globalThis.HTMLDialogElement | null>(null);
-const modal = ref<'edit' | 'delete' | null>(null);
+const modal = ref<'edit' | 'delete' | 'label' | null>(null);
+const labelSelection = ref(props.todo.labelId ?? '');
 const alert = ref<globalThis.HTMLElement | null>(null);
 const error = ref('');
 const conflict = ref(false);
@@ -44,8 +46,13 @@ const actions = computed(() => {
     { name: 'restore', grant: Capability.todoRestore, label: copy.restore },
     { name: 'archive', grant: Capability.todoArchive, label: copy.archive },
     { name: 'delete', grant: Capability.todoDelete, label: copy.delete },
+    { name: 'label', grant: Capability.todoLabelAssign, label: copy.editLabel },
   ] as const;
-  return candidates.filter(({ grant }) => hasCapability(props.todo.allowedActions, grant));
+  return candidates.filter(
+    ({ name, grant }) =>
+      hasCapability(props.todo.allowedActions, grant) &&
+      (name !== 'label' || props.todo.status === TodoStatus.complete),
+  );
 });
 
 let current = true;
@@ -73,8 +80,9 @@ function reload(message?: string) {
 }
 async function select(action: TodoMutation) {
   if (disabled.value) return;
-  if (action === 'edit' || action === 'delete') {
+  if (action === 'edit' || action === 'delete' || action === 'label') {
     modal.value = action;
+    if (action === 'label') labelSelection.value = props.todo.labelId ?? '';
     await nextTick();
     dialog.value?.showModal();
     return;
@@ -82,7 +90,37 @@ async function select(action: TodoMutation) {
   await change(action);
 }
 
-async function change(action: Exclude<TodoMutation, 'edit'>) {
+async function applyLabel() {
+  if (
+    disabled.value ||
+    session.capabilitiesStale.value ||
+    !actions.value.some((item) => item.name === 'label')
+  )
+    return;
+  error.value = '';
+  setBusy(true);
+  const request = session.requestContext();
+  const result = await mutateTodo(request, props.todo, 'label', {
+    labelId: labelSelection.value || null,
+  });
+  if (!current || !request.isCurrent()) return;
+  if (result.kind === 'success') {
+    reload(copy.labelUpdated);
+    return;
+  }
+  setBusy(false);
+  if (result.denied) return emit('unavailable', copy.unavailable);
+  if (modal.value) {
+    dialog.value?.close();
+    modal.value = null;
+  }
+  conflict.value = result.conflict;
+  error.value = result.conflict ? messages.todoApi.conflict : result.message;
+  await nextTick();
+  alert.value?.focus();
+}
+
+async function change(action: Exclude<TodoMutation, 'edit' | 'label'>) {
   if (disabled.value || conflict.value || !actions.value.some((item) => item.name === action))
     return;
   error.value = '';
@@ -157,7 +195,13 @@ async function change(action: Exclude<TodoMutation, 'edit'>) {
         v-if="modal"
         ref="dialog"
         class="todo-dialog surface-card"
-        :aria-label="modal === 'edit' ? copy.editHeading : copy.deleteHeading"
+        :aria-label="
+          modal === 'edit'
+            ? copy.editHeading
+            : modal === 'label'
+              ? copy.editLabelHeading
+              : copy.deleteHeading
+        "
         @cancel.prevent="cancel"
       >
         <template v-if="modal === 'edit' && todo.status === TodoStatus.active && members">
@@ -172,6 +216,28 @@ async function change(action: Exclude<TodoMutation, 'edit'>) {
             @unavailable="emit('unavailable', $event)"
           />
         </template>
+        <form v-else-if="modal === 'label'" @submit.prevent="applyLabel">
+          <h3 class="page-heading text-xl">{{ copy.editLabelHeading }}</h3>
+          <p class="my-3 font-semibold">{{ todo.title }}</p>
+          <TodoLabelField
+            v-model="labelSelection"
+            input-id="history-label"
+            :disabled="busy"
+            @unavailable="emit('unavailable', $event)"
+          />
+          <div class="form-actions mt-6">
+            <button type="button" class="secondary" :disabled="busy" autofocus @click="cancel">
+              {{ messages.familyManagement.cancel }}
+            </button>
+            <button
+              type="submit"
+              class="primary"
+              :disabled="disabled || labelSelection === (todo.labelId ?? '')"
+            >
+              {{ busy ? copy.saving : copy.save }}
+            </button>
+          </div>
+        </form>
         <form v-else-if="modal === 'delete'" @submit.prevent="change('delete')">
           <h3 class="page-heading text-xl">{{ copy.deleteHeading }}</h3>
           <p class="my-4 font-semibold">{{ todo.title }}</p>

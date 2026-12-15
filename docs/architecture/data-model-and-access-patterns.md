@@ -44,8 +44,8 @@ The logical prefixes do not permit direct string concatenation from unvalidated 
 | List history | Query chronological household history for a parent or chronological own-assignee history for a child. Restricted deletion audits are excluded. |
 | Transition or edit a Todo | Use a conditional write on current version and allowed lifecycle. A stale caller receives current safe state or a conflict response; last-write-wins is prohibited. |
 | Reassign a Todo | In one transaction or one atomic item update, validate the target active membership and move the assignee query projection. |
-| Suggest labels | Query a household-scoped normalized-prefix projection. Case-folded uniqueness is enforced with a conditional uniqueness item or equivalent transactional condition. |
-| Filter by label | Apply the label to an already role-scoped active/history query or a household/member/label projection. A filter MUST NOT broaden the authorized base set. |
+| Suggest labels | Query the household-scoped `LABEL_SUGGEST#<comparisonKey>#<labelId>` projection by case-folded prefix. Case-folded uniqueness is enforced by an absent-conditioned `LABEL_UNIQUE#<comparisonKey>` item in the same transaction as `LABEL#<labelId>` and its suggestion row. |
+| Filter by label | Query the role-scoped label projection for active work (`ACTIVE_LABEL#TODO#<labelId>#<assigneeMemberId>#<createdAt>#<todoId>`) or history (`HISTORY_LABEL#TODO#ALL#<labelId>#<descendingTime>#<todoId>` for parents, `HISTORY_LABEL#TODO#MEMBER#<labelId>#<assigneeMemberId>#<descendingTime>#<todoId>` for children). A filter MUST NOT broaden the authorized base set. |
 | Generate a recurrence round | Query eligible templates server-side and conditionally create at most one Todo for `(templateId, cadenceRoundKey)`. Generation does not depend on a user login. |
 | Remove a child | First make Membership inactive so all sessions fail closed. Query every registered child-associated entity and audit projection without a table scan, delete the full deployed cascade and application identity records, then delete the Cognito identity and release username reuse only after the application cascade succeeds. |
 
@@ -57,7 +57,7 @@ Todo query projections MUST support these dimensions without scanning:
 - Household plus assignee plus `ACTIVE`, ordered deterministically.
 - Household history in reverse chronological order.
 - Household plus assignee history in reverse chronological order.
-- The same authorized sets narrowed by one label when the label capability is delivered.
+- The same authorized sets narrowed by one label through the dedicated `ACTIVE_LABEL#TODO#...` and `HISTORY_LABEL#TODO#...` projections. Label projection rows are written and removed in the same conditional transaction as their lifecycle projections.
 
 Projection sort keys SHOULD begin with a lifecycle bucket followed by a canonical sortable date or UTC timestamp and Todo ID as a tie breaker. An item changes projections as part of the same successful lifecycle write. Active and historical results MUST be non-overlapping.
 
@@ -85,7 +85,9 @@ Recurrence may add `MISSED` and `SKIPPED` outcomes only to generated Todos. Temp
 
 ### Labels
 
-A Todo stores zero or one label ID, never a label-name snapshot. A Label stores display case and a separate trimmed, case-folded uniqueness key. Label records are household-local even when another household uses the same text.
+A Todo stores zero or one label ID, never a label-name snapshot. A Label stores display case and a separate trimmed, case-folded uniqueness key. Label records are household-local even when another household uses the same text. The canonical record is `LABEL#<labelId>`, with `LABEL_UNIQUE#<comparisonKey>` enforcing case-folded uniqueness and `LABEL_SUGGEST#<comparisonKey>#<labelId>` serving prefix suggestions. Creation writes all three items conditionally in one transaction; duplicate creation returns a field-level error and performs no write. No label rename or deletion operation exists.
+
+Label assignment on Todo create/edit/label-only update validates the same-household label item in the same conditional transaction and updates the Todo's base and label projections atomically. Active and completed Todos may be relabelled or cleared without changing completion metadata; archived Todos reject every label mutation. Label options returned with active/history responses list all household labels and mark which are used by the caller's own Todos; child clients may feature those options locally, but the selected filter is still applied server-side after role scoping.
 
 ## Write safety
 
@@ -189,8 +191,15 @@ The timestamp component uses 16 zero-padded decimal digits of `Number.MAX_SAFE_I
 
 Product deletion atomically removes the canonical row and all visible projections, stores the full record plus deletion time and actor under `AUDIT#TODO#<todoId>`, and marks the assignment index with `deletedAt`. No product read path exposes this family. The original receipt blocks recreation by retry. Child removal uses the assignment index to purge either the restricted snapshot or the live record and all its projections. It also deletes the receipt for a Todo that never changed assignees. Reassignment marks the destination index with `moved`. During removal of that assignee, the same transaction replaces the receipt with only its household partition key and hashed request key. This prevents a retry from recreating work for a still-active original assignee. The marker carries no Todo ID, child data or payload digest. A matching retry receives an idempotency conflict.
 
+Label projection rows for a removed child's Todos are included in the same `projectionKeys` deletion transaction as the base active/history rows. Household label records are not child-associated and remain available for the household. Audit snapshots retain the Todo's `labelId` only inside the restricted audit family.
+
 After deactivation, child removal checks exclusive ownership for each deletion before removing the profile and identity. Explicit transaction contention receives bounded retries with the same removal owner and conditions. A failed conditional delete can be rebuilt once if a fresh read proves the same assignment advanced by exactly one version from active to complete. An unknown write outcome stops the cascade. A partial purge requires operator repair and retains the revocation boundary. Do not roll back to a removal handler unaware of these keys.
 
 ### Migrating earlier completions
 
 After switching completion writes to maintain both projections and before enabling history and lifecycle routes, the operator invokes `backfillCompletionHistory(store, householdId)` from `lambdas/todos/repository.ts` for each existing household using the deployment's conditional record store. This operator function has no HTTP route. It queries only that household's canonical Todo prefix, skips active and archived work and conditionally fills missing projections for existing versioned completions. Verify a second pass needs no writes. On contention rerun the same household. Investigate inconsistent records or inactive memberships before retrying. Child removal can purge an earlier completion even if migration has not run.
+
+
+## Label rollout and rollback
+
+Unlabeled Todos require no backfill or data rewrite. Existing canonical Todo records remain valid without `labelId`, and all label items and label projections are additive. Deploy the labeling handler with the client so label create/assign/filter routes are authorized together. If handlers are rolled back to a pre-label build, stop label creation and assignment first; old handlers ignore label items and label projection rows, but operator review is needed if Todo labels must be preserved for a later re-enable because old handlers would not maintain those label projections. Child removal must retain label-projection deletion support before any rollback.

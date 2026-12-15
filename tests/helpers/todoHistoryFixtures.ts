@@ -30,7 +30,12 @@ export const completed: HistoricalTodo = {
   assignee,
   completedBy: assignee,
   completedAt: '2026-12-10T23:20:00.000Z',
-  allowedActions: [Capability.todoReopen, Capability.todoArchive, Capability.todoDelete],
+  allowedActions: [
+    Capability.todoReopen,
+    Capability.todoArchive,
+    Capability.todoDelete,
+    Capability.todoLabelAssign,
+  ],
 };
 export const archived: HistoricalTodo = {
   ...active,
@@ -76,17 +81,25 @@ export async function historyFixture(page: Page, rows: Row[], steps: Step[] = []
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (request.method() === 'GET') {
+      if (path === TodoApi.labels) return route.fulfill({ json: { labels: [] } });
       if (path === TodoApi.history) {
         if (state.failHistory) return route.fulfill({ status: 503, json: {} });
         return route.fulfill({
-          json: { todos: state.rows.filter((row) => row.status !== TodoStatus.active) },
+          json: {
+            todos: state.rows.filter((row) => row.status !== TodoStatus.active),
+            labels: [],
+          },
         });
       }
       expect(path).toBe(TodoApi.list);
       if (request.headers()[TodoApi.viewHeader] === TodoApi.assigneesView)
         return route.fulfill({ json: { members } });
       return route.fulfill({
-        json: { members, todos: state.rows.filter((row) => row.status === TodoStatus.active) },
+        json: {
+          members,
+          todos: state.rows.filter((row) => row.status === TodoStatus.active),
+          labels: [],
+        },
       });
     }
     state.writes++;

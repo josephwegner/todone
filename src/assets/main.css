@@ -623,6 +623,44 @@ body {
     cursor: not-allowed;
     background: rgb(var(--td-forest-soft));
   }
+  .todo-main {
+    min-width: 0;
+  }
+  .todo-label {
+    display: block;
+    margin-top: 0.25rem;
+    color: rgb(var(--td-secondary-bark));
+    font-size: 0.85rem;
+    font-weight: 500;
+  }
+  .history-row .todo-label {
+    margin-top: 0.15rem;
+  }
+  .todo-filters {
+    display: grid;
+    align-items: end;
+    gap: 0.75rem;
+    margin-bottom: 1.25rem;
+  }
+  .todo-label-field {
+    min-width: 0;
+  }
+  .todo-selected-label {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+  }
+  .todo-label-suggestions {
+    margin-top: 0.5rem;
+  }
+  .todo-label-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+  }
   .todo-title {
     font-weight: 700;
   }
@@ -658,6 +696,9 @@ body {
   @media (min-width: 640px) {
     .todo-page {
       margin-inline: -1.5rem;
+    }
+    .todo-filters {
+      grid-template-columns: minmax(0, 1fr) auto;
     }
   }
   @media (min-width: 768px) {

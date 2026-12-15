@@ -595,6 +595,7 @@ test('loads the child’s own empty Todos and navigates without repeating sessio
     await route.fulfill({
       json: {
         todos: [],
+        labels: [],
         members: [
           {
             memberId: childMembership.memberId,

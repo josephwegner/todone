@@ -4,7 +4,12 @@ import { computed, onBeforeUnmount, onMounted, ref, nextTick } from 'vue';
 import { useRoute } from 'vue-router';
 import { RefreshCw } from '@lucide/vue';
 import { Capability, hasCapability } from '../../shared/authorizationCapabilities';
-import type { TodoList, TodoMember, HistoricalTodo } from '../../shared/todoContract';
+import type {
+  TodoList,
+  TodoMember,
+  TodoLabelOption,
+  HistoricalTodo,
+} from '../../shared/todoContract';
 import { messages } from '../i18n/messages';
 import { AppRouteName } from '../router/routes';
 import TodoHistory from './TodoHistory.vue';
@@ -32,6 +37,11 @@ const cancelTo = computed(() => todoCancelDestination(route.meta, session));
 const heading = ref<globalThis.HTMLElement | null>(null);
 const alert = ref<globalThis.HTMLElement | null>(null);
 const records = ref<HistoricalTodo[] | null>(null);
+const labelOptions = ref<TodoLabelOption[]>([]);
+const selectedLabelId = ref('');
+const filterSelect = ref<globalThis.HTMLSelectElement | null>(null);
+const usedLabels = computed(() => labelOptions.value.filter((label) => label.usedByCaller));
+const otherLabels = computed(() => labelOptions.value.filter((label) => !label.usedByCaller));
 const announcement = ref('');
 const list = ref<TodoList | null>(null);
 const assignees = ref<TodoMember[] | null>(null);
@@ -59,6 +69,8 @@ async function unavailable(message: string) {
   list.value = null;
   records.value = null;
   assignees.value = null;
+  labelOptions.value = [];
+  selectedLabelId.value = '';
   writing.value = false;
   error.value = message;
   await nextTick();
@@ -82,17 +94,21 @@ async function load() {
   error.value = '';
   loading.value = true;
   const request = session.requestContext();
+  const filter = selectedLabelId.value || undefined;
   const { mode, result } = props.creating
     ? { mode: 'assignees' as const, result: await listTodoAssignees(request) }
     : props.history
-      ? { mode: 'history' as const, result: await listTodoHistory(request) }
-      : { mode: 'todos' as const, result: await listTodos(request) };
+      ? { mode: 'history' as const, result: await listTodoHistory(request, undefined, filter) }
+      : { mode: 'todos' as const, result: await listTodos(request, undefined, filter) };
   if (!current || !request.isCurrent()) return;
   loading.value = false;
   if (result.kind === 'success') {
     if (mode === 'assignees') assignees.value = result.data.members;
-    else if (mode === 'history') records.value = result.data.todos;
-    else list.value = result.data;
+    else {
+      labelOptions.value = result.data.labels;
+      if (mode === 'history') records.value = result.data.todos;
+      else list.value = result.data;
+    }
     // Retry disappears during loading. Preserve any new keyboard destination.
     if (retryingAssignment && globalThis.document.activeElement === globalThis.document.body)
       heading.value?.focus();
@@ -104,6 +120,24 @@ async function load() {
       props.creating ? copy.membersFailed : props.history ? copy.historyFailed : copy.readFailed,
     );
   error.value = copy.stale;
+}
+
+async function applyFilter(labelId: string) {
+  if (loading.value || writing.value || selectedLabelId.value === labelId) return;
+  selectedLabelId.value = labelId;
+  list.value = null;
+  records.value = null;
+  error.value = '';
+  announcement.value = '';
+  await load();
+}
+function onFilterChange(event: globalThis.Event) {
+  void applyFilter((event.target as globalThis.HTMLSelectElement).value);
+}
+async function clearFilter() {
+  await applyFilter('');
+  await nextTick();
+  filterSelect.value?.focus();
 }
 
 onMounted(() => {
@@ -159,6 +193,47 @@ onBeforeUnmount(() => {
         {{ messages.session.retry }}
       </button>
     </div>
+    <div v-if="!creating && labelOptions.length" class="todo-filters">
+      <div class="min-w-0">
+        <label for="todo-label-filter" class="font-semibold">{{ copy.filterLabel }}</label>
+        <select
+          id="todo-label-filter"
+          ref="filterSelect"
+          class="field"
+          :value="selectedLabelId"
+          :disabled="loading || writing"
+          @change="onFilterChange"
+        >
+          <option value="">{{ copy.allLabels }}</option>
+          <template v-if="usedLabels.length">
+            <optgroup :label="copy.filterUsed">
+              <option v-for="label in usedLabels" :key="label.labelId" :value="label.labelId">
+                {{ label.displayName }}
+              </option>
+            </optgroup>
+            <optgroup v-if="otherLabels.length" :label="copy.filterOther">
+              <option v-for="label in otherLabels" :key="label.labelId" :value="label.labelId">
+                {{ label.displayName }}
+              </option>
+            </optgroup>
+          </template>
+          <template v-else>
+            <option v-for="label in otherLabels" :key="label.labelId" :value="label.labelId">
+              {{ label.displayName }}
+            </option>
+          </template>
+        </select>
+      </div>
+      <button
+        v-if="selectedLabelId"
+        type="button"
+        class="secondary"
+        :disabled="loading || writing"
+        @click="clearFilter"
+      >
+        {{ copy.clearFilter }}
+      </button>
+    </div>
     <div v-if="!list && !assignees && !records" class="min-h-40">
       <p v-if="loading" role="status">
         {{ creating ? copy.loadingMembers : history ? copy.historyLoading : copy.loading }}
@@ -177,6 +252,8 @@ onBeforeUnmount(() => {
     <TodoHistory
       v-else-if="records"
       :todos="records"
+      :labels="labelOptions"
+      :filtered="!!selectedLabelId"
       :family="family"
       :timezone="membership.household.timezone"
       :disabled="loading || writing"
@@ -188,6 +265,8 @@ onBeforeUnmount(() => {
     <ActiveTodos
       v-else-if="list"
       :list="list"
+      :labels="labelOptions"
+      :filtered="!!selectedLabelId"
       :family="family"
       :timezone="membership.household.timezone"
       :refreshing="loading"

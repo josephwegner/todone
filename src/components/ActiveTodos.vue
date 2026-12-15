@@ -3,7 +3,12 @@ import { todoConflictDetails } from '../presentation/todoConflict';
 import { Check, Ellipsis } from '@lucide/vue';
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { Capability, hasCapability } from '../../shared/authorizationCapabilities';
-import { isOverdue, type ActiveTodo, type TodoList } from '../../shared/todoContract';
+import {
+  isOverdue,
+  type ActiveTodo,
+  type TodoLabelOption,
+  type TodoList,
+} from '../../shared/todoContract';
 import { messages } from '../i18n/messages';
 import { completionEffect } from '../presentation/todoEffects';
 import { completeTodo } from '../services/todoClient';
@@ -13,6 +18,8 @@ import TodoIdentity from './TodoIdentity.vue';
 
 const props = defineProps<{
   list: TodoList;
+  labels: TodoLabelOption[];
+  filtered: boolean;
   family: boolean;
   timezone: string;
   refreshing: boolean;
@@ -47,7 +54,11 @@ const dateFormat = new Intl.DateTimeFormat('en-US', {
   year: 'numeric',
 });
 
+const labelNames = computed(
+  () => new Map(props.labels.map((label) => [label.labelId, label.displayName])),
+);
 function present(todo: ActiveTodo) {
+  const labelName = todo.labelId ? (labelNames.value.get(todo.labelId) ?? '') : '';
   const overdue = isOverdue(todo.dueDate, props.timezone, now.value);
   let due = copy.undated;
   if (todo.dueDate) {
@@ -55,7 +66,7 @@ function present(todo: ActiveTodo) {
     const formatted = dateFormat.format(new Date(todo.dueDate + 'T00:00:00Z'));
     due = (overdue ? copy.overdue : copy.due).replace('{date}', formatted);
   }
-  return { ...todo, due, overdue };
+  return { ...todo, due, overdue, labelName };
 }
 // Keep date formatting independent of mutation feedback.
 const datedGroups = computed(() => {
@@ -186,7 +197,8 @@ async function complete(todo: ActiveTodo, event: globalThis.MouseEvent) {
   >
     {{ refreshing ? copy.refreshing : announcement }}
   </p>
-  <div ref="rows" class="todo-groups" :class="{ 'todo-groups--family': family }">
+  <h3 v-if="filtered && empty" class="page-heading text-xl">{{ copy.filteredEmpty }}</h3>
+  <div v-else ref="rows" class="todo-groups" :class="{ 'todo-groups--family': family }">
     <h3 v-if="!family && empty" class="page-heading text-xl">{{ copy.empty }}</h3>
     <section v-for="group in groups" :key="group.member.memberId" class="todo-group">
       <h3 v-if="family" class="text-lg font-bold"><TodoIdentity :member="group.member" /></h3>
@@ -237,7 +249,10 @@ async function complete(todo: ActiveTodo, event: globalThis.MouseEvent) {
                 </span>
               </button>
               <span v-else aria-hidden="true" />
-              <span class="todo-title">{{ todo.title }}</span>
+              <div class="todo-main">
+                <span class="todo-title">{{ todo.title }}</span>
+                <span v-if="todo.labelName" class="todo-label">{{ todo.labelName }}</span>
+              </div>
               <span class="todo-due" :class="{ 'todo-due--late': !todo.completed && todo.overdue }">
                 <template v-if="todo.completed">{{ copy.completed }}</template>
                 <span v-else-if="todo.outcome === 'saving'" role="status">{{ copy.saving }}</span>

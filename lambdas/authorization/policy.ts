@@ -227,6 +227,9 @@ const rules = {
   [Capability.todoRestore]: todoInState([TodoStatus.archived], 'parent'),
   [Capability.todoReopen]: todoInState([TodoStatus.complete], 'completer'),
   [Capability.todoDelete]: todoInState(allTodoStates, 'parent'),
+  [Capability.todoLabelsRead]: active,
+  [Capability.todoLabelCreate]: parent,
+  [Capability.todoLabelAssign]: todoInState([TodoStatus.active, TodoStatus.complete], 'parent'),
   [Capability.childCreate]: parent,
   [Capability.parentCreate]: parent,
   [Capability.childManage]: parent,
@@ -284,6 +287,7 @@ const todoActions: readonly CapabilityKey[] = [
   Capability.todoComplete,
   Capability.todoDelete,
   Capability.todoEdit,
+  Capability.todoLabelAssign,
   Capability.todoReopen,
   Capability.todoRestore,
 ];

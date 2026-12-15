@@ -184,6 +184,125 @@ describe('Todo persistence', () => {
   });
 });
 
+describe('Todo label persistence', () => {
+  it('creates household-local case-insensitive unique labels and suggests by normalized prefix', async () => {
+    const repository = await fixture();
+    const { todos } = repository;
+    const created = await todos.createLabel('id-1', 'Bedtime');
+    expect(created).toEqual({
+      kind: 'created',
+      label: {
+        householdId: 'id-1',
+        labelId: expect.any(String),
+        displayName: 'Bedtime',
+        comparisonKey: 'bedtime',
+      },
+    });
+    if (created.kind !== 'created') throw new Error('fixture');
+    expect(await todos.createLabel('id-1', 'bedtime')).toEqual({ kind: 'duplicate' });
+    expect(await todos.createLabel('id-1', 'Bedtime')).toEqual({ kind: 'duplicate' });
+    const bath = await todos.createLabel('id-1', 'Bath');
+    if (bath.kind !== 'created') throw new Error('fixture');
+    expect((await todos.listLabels('id-1')).map((label) => label.displayName)).toEqual([
+      'Bath',
+      'Bedtime',
+    ]);
+    expect((await todos.suggestLabels('id-1', ' BE ')).map((label) => label.displayName)).toEqual([
+      'Bedtime',
+    ]);
+    expect(await todos.suggestLabels('id-1', 'lunch')).toEqual([]);
+    expect(await todos.listLabels('id-2')).toEqual([]);
+    expect(await todos.suggestLabels('id-2', 'bed')).toEqual([]);
+    expect(await todos.getLabel('id-2', created.label.labelId)).toBeNull();
+    expect(await todos.createLabel('id-2', 'Bedtime')).toMatchObject({ kind: 'created' });
+  });
+
+  it('projects label-filtered active and history sets and preserves completion metadata on relabel', async () => {
+    const repository = await fixture();
+    const { todos } = repository;
+    const first = await todos.createLabel('id-1', 'Bedtime');
+    const second = await todos.createLabel('id-1', 'Morning');
+    if (first.kind !== 'created' || second.kind !== 'created') throw new Error('fixture');
+    const created = await todos.create({ ...input, labelId: first.label.labelId });
+    if (created.kind !== 'created') throw new Error('fixture');
+    expect(created.todo.labelId).toBe(first.label.labelId);
+    expect(await todos.listActive('id-1', 'id-3', undefined, first.label.labelId)).toEqual([
+      created.todo,
+    ]);
+    expect(await todos.listActive('id-1', 'id-3', undefined, second.label.labelId)).toEqual([]);
+    expect(await todos.listUsedLabelIds('id-1', 'id-3')).toEqual(new Set([first.label.labelId]));
+    const edited = await todos.edit({
+      ...input,
+      todo: created.todo,
+      input: { ...input, labelId: second.label.labelId },
+    });
+    expect(edited?.labelId).toBe(second.label.labelId);
+    expect(await todos.listActive('id-1', 'id-3', undefined, first.label.labelId)).toEqual([]);
+    expect(await todos.listActive('id-1', 'id-3', undefined, second.label.labelId)).toEqual([
+      edited,
+    ]);
+    const completed = await todos.complete({ todo: edited!, ...assignee });
+    expect(completed?.labelId).toBe(second.label.labelId);
+    expect(await todos.listHistory('id-1', 'id-3', undefined, second.label.labelId)).toEqual([
+      completed,
+    ]);
+    const relabeled = await todos.setLabel({
+      todo: completed!,
+      callerSub: input.callerSub,
+      callerMemberId: input.callerMemberId,
+      labelId: first.label.labelId,
+    });
+    expect(relabeled).toMatchObject({
+      status: 'COMPLETE',
+      completedAt: completed!.completedAt,
+      completedBy: completed!.completedBy,
+      labelId: first.label.labelId,
+      version: 4,
+    });
+    expect(await todos.listHistory('id-1', 'id-3', undefined, second.label.labelId)).toEqual([]);
+    expect(await todos.listHistory('id-1', 'id-3', undefined, first.label.labelId)).toEqual([
+      relabeled,
+    ]);
+    const cleared = await todos.setLabel({
+      todo: relabeled!,
+      callerSub: input.callerSub,
+      callerMemberId: input.callerMemberId,
+      labelId: null,
+    });
+    expect(cleared?.labelId).toBeUndefined();
+    expect(await todos.listHistory('id-1', 'id-3', undefined, first.label.labelId)).toEqual([]);
+    expect(await todos.listHistory('id-1', 'id-3')).toEqual([cleared]);
+    expect(await todos.listUsedLabelIds('id-1', 'id-3')).toEqual(new Set());
+  });
+
+  it('rejects cross-household labels and archived relabeling at the storage boundary', async () => {
+    const repository = await fixture();
+    const { todos } = repository;
+    const own = await todos.createLabel('id-1', 'Home');
+    const foreign = await todos.createLabel('id-2', 'Home');
+    if (own.kind !== 'created' || foreign.kind !== 'created') throw new Error('fixture');
+    expect(await todos.create({ ...input, labelId: foreign.label.labelId })).toEqual({
+      kind: 'conflict',
+    });
+    const created = await todos.create({ ...input, labelId: own.label.labelId });
+    if (created.kind !== 'created') throw new Error('fixture');
+    const archived = await todos.archive({
+      todo: created.todo,
+      callerSub: input.callerSub,
+      callerMemberId: input.callerMemberId,
+    });
+    expect(archived?.status).toBe('ARCHIVED');
+    await expect(
+      todos.setLabel({
+        todo: archived!,
+        callerSub: input.callerSub,
+        callerMemberId: input.callerMemberId,
+        labelId: null,
+      }),
+    ).rejects.toThrow();
+  });
+});
+
 function dynamoFixture() {
   const send = vi.fn().mockResolvedValue({});
   const repository = new DynamoHouseholdRepository(
@@ -507,6 +626,26 @@ async function createFixture() {
   if (result.kind !== 'created') throw new Error('fixture');
   return { repository, todos, todo: result.todo };
 }
+describe('Todo label DynamoDB adapter', () => {
+  it('conditions label existence and writes label projections in the same transaction', async () => {
+    const { send, todos } = dynamoFixture();
+    expect((await todos.createLabel('id-1', 'Bedtime')).kind).toBe('created');
+    send.mockClear();
+    expect((await todos.create({ ...input, labelId: 'todo-1' })).kind).toBe('created');
+    const writes = transaction(send);
+    const condition = writes.find(
+      (write) => write.ConditionCheck?.Key?.sk?.S === 'LABEL#todo-1',
+    )?.ConditionCheck;
+    expect(condition).toBeDefined();
+    expect(Object.values(condition!.ExpressionAttributeValues!)).toContainEqual({ S: 'todo-1' });
+    const puts = writes.flatMap((write) => write.Put?.Item ?? []);
+    expect(puts.map((item) => item.sk?.S)).toContain(
+      `ACTIVE_LABEL#TODO#todo-1#id-3#${instant}#todo-1`,
+    );
+    expect(puts.find((item) => item.sk?.S === 'TODO#todo-1')?.labelId).toEqual({ S: 'todo-1' });
+  });
+});
+
 describe('Todo lifecycle storage', () => {
   it('moves assignment and purge keys atomically, clears date and preserves original creation replay', async () => {
     const { todos, todo, repository } = await createFixture();

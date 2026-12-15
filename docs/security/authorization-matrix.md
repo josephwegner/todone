@@ -64,6 +64,10 @@ perform no side effects; uncertain external outcomes retain the guard for operat
 | Read active Todos | Own assignments only | Household/member lists | Child target ID is server-derived; filters cannot broaden the base set. |
 | Complete active Todo | If current assignee | Any household Todo | Conditional current `ACTIVE` state; actor from caller `sub`. |
 | Edit title/due/assignee | Deny | Active household Todo | Completed/archived metadata immutable; target assignee active in household. |
+| Edit Todo label | Deny | Active or completed household Todo | `todo.label.assign`; archived Todos immutable; same-household label existence condition; completion metadata unchanged. |
+| Read label filter options/suggestions | Household label names | Household labels | `todo.labels.read`; never returns sibling Todo data. |
+| Create household label | Deny | Allow | `todo.label.create`; trimmed 1–40 characters; case-folded uniqueness per household; explicit duplicate rejection. |
+| Filter active/history by label | Own authorized set | Household authorized set | `todo.list`/`todo.history`; single label applied after role scoping; never broadens the base set. |
 | Read history | Own current assignments only | Household history | Restricted deletion audits excluded. |
 | Undo completion | Own assignment only when child was completion actor | Reopen any household completion | One conditional completed-to-active transition. |
 | Archive active/complete Todo | Deny | Allow | Preserve pre-archive state; generated rollover-bound Todo becomes `SKIPPED`. |
@@ -76,9 +80,9 @@ perform no side effects; uncertain external outcomes retain the guard for operat
 
 | Operation | Child | Parent | Scheduler | Additional server rule |
 | --- | --- | --- | --- | --- |
-| Read label filter options | Household label names | Household labels | Deny | Child may see options but no sibling Todo data. |
-| Create/select/clear Todo label | Deny | Allow where Todo lifecycle permits | Deny | Same household; active/complete mutable, archived immutable. |
-| Filter active/history by label | Own authorized set | Household authorized set | Deny | Filter runs after role scoping. |
+| Read label filter options | Household label names | Household labels | Deny | `todo.labels.read`; child may see options but no sibling Todo data. |
+| Create/select/clear Todo label | Deny | Allow where Todo lifecycle permits | Deny | `todo.label.create` / `todo.label.assign`; same household; active/complete mutable, archived immutable. |
+| Filter active/history by label | Own authorized set | Household authorized set | Deny | Filter runs after role scoping and never broadens access. |
 | Create/edit/retire recurrence template | Deny | Allow | Deny | Same-household active assignee; future generation only. |
 | Read templates | Deny unless later explicitly specified | Household | Service need only | No client identifier grants authority. |
 | Generate/reconcile rounds | Deny | Deny | Allow | Eligible templates only; current period only; conditional unique round key. |
@@ -162,5 +166,8 @@ Each route resolves the current verified subject, credential cutoff and active h
 | `todo.restore` | Active parent | Archived only. Recover the stored prior state. |
 | `todo.reopen` | Active parent or completing child | Complete only. A child must still be assigned and match the stored completion subject. |
 | `todo.delete` | Active parent | Any current household Todo with explicit confirmation. No member can read the resulting audit snapshot. |
+| `todo.labels.read` | Active member | Household label names and case-insensitive prefix suggestions only. No Todo visibility is granted. |
+| `todo.label.create` | Active parent | Valid trimmed label name with household-scoped case-folded uniqueness; duplicates fail before side effects. |
+| `todo.label.assign` | Active parent | Active or completed Todo only; archived denied; same-household label existence condition; preserves completion metadata. |
 
-List, history, create and management grants describe the principal. The other decisions use trusted targets. Only permitted mutation actions appear on Todo rows. Clients never submit grants. Every transition requires a matching positive version, household and active membership. A stale request has no write authority, including after reassignment. A lifecycle operation never qualifies for receipt replay. A creation replay after product deletion cannot return the audit or recreate work.
+List, history, create, label-option and label-creation grants describe the principal. The other decisions use trusted targets. Only permitted mutation actions appear on Todo rows. Clients never submit grants. Every transition requires a matching positive version, household and active membership. A stale request has no write authority, including after reassignment. A lifecycle operation never qualifies for receipt replay. A creation replay after product deletion cannot return the audit or recreate work. Label filters are applied only inside the already role-scoped active or history query and never constitute an independent authorization grant.

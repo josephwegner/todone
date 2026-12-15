@@ -7,6 +7,7 @@ export const childCapabilities = [
   Capability.directoryRead,
   Capability.todoList,
   Capability.todoHistory,
+  Capability.todoLabelsRead,
 ];
 export const parentCapabilities = [
   ...childCapabilities,
@@ -18,6 +19,7 @@ export const parentCapabilities = [
   Capability.todoHistoryHousehold,
   Capability.todoManage,
   Capability.todoCreate,
+  Capability.todoLabelCreate,
 ];
 export const profileAllowedActions = [Capability.profileRead, Capability.profileUpdate];
 export const childAllowedActions = [Capability.childPasswordReset, Capability.childRemove];

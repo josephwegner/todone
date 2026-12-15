@@ -8,6 +8,7 @@ import {
   isValidDueDate,
   MAX_TODO_TITLE_LENGTH,
   type CreateTodoInput,
+  type EditTodoInput,
   type ActiveTodo,
   type TodoMember,
 } from '../../shared/todoContract';
@@ -15,6 +16,7 @@ import { messages } from '../i18n/messages';
 import { createTodo, mutateTodo } from '../services/todoClient';
 import { useSessionController } from '../session/injection';
 import TodoIdentity from './TodoIdentity.vue';
+import TodoLabelField from './TodoLabelField.vue';
 
 const props = defineProps<{
   members: TodoMember[];
@@ -37,6 +39,7 @@ const assignable = computed(() =>
 const title = ref(props.todo?.title ?? '');
 const member = ref(props.todo?.assigneeMemberId ?? '');
 const date = ref(props.todo?.dueDate ?? '');
+const labelId = ref(props.todo?.labelId ?? '');
 const conflict = ref(false);
 const dateInput = ref<globalThis.HTMLInputElement | null>(null);
 const alert = ref<globalThis.HTMLElement | null>(null);
@@ -52,7 +55,19 @@ const input = computed<CreateTodoInput>(() => ({
   title: title.value.trim(),
   assigneeMemberId: member.value,
   ...(date.value ? { dueDate: date.value } : {}),
+  ...(labelId.value ? { labelId: labelId.value } : {}),
 }));
+const editInput = computed<EditTodoInput>(() => {
+  const draft: EditTodoInput = {
+    title: title.value.trim(),
+    assigneeMemberId: member.value,
+    ...(date.value ? { dueDate: date.value } : {}),
+  };
+  if (props.todo && labelId.value !== (props.todo.labelId ?? '')) {
+    draft.labelId = labelId.value || null;
+  }
+  return draft;
+});
 // Reuse a key only for the same normalized draft, including after a lost response.
 let previous: { input: CreateTodoInput; key: string } | null = null;
 const retry = computed(
@@ -62,7 +77,8 @@ function unchanged(draft: CreateTodoInput) {
   return (
     previous?.input.title === draft.title &&
     previous.input.assigneeMemberId === draft.assigneeMemberId &&
-    previous.input.dueDate === draft.dueDate
+    previous.input.dueDate === draft.dueDate &&
+    previous.input.labelId === draft.labelId
   );
 }
 let current = true;
@@ -99,7 +115,7 @@ async function save() {
   emit('writing', true);
   const request = session.requestContext();
   const result = props.todo
-    ? await mutateTodo(request, props.todo, 'edit', draft)
+    ? await mutateTodo(request, props.todo, 'edit', editInput.value)
     : await createTodo(request, draft, creationKey(draft));
   if (!current || !request.isCurrent()) return;
   if (result.kind === 'success') {
@@ -177,6 +193,12 @@ async function save() {
           {{ fields.assigneeMemberId }}
         </p>
       </fieldset>
+      <TodoLabelField
+        v-model="labelId"
+        input-id="todo-label"
+        :disabled="busy"
+        @unavailable="emit('unavailable', $event)"
+      />
       <div>
         <label for="todo-date" class="font-semibold">{{ copy.dueDate }}</label>
         <input

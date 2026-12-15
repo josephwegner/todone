@@ -200,6 +200,7 @@ test('the empty child Todo list has no detectable WCAG A/AA violations', async (
           { memberId: 'child-member', displayName: 'Moss', color: 'MOSS', allowedActions: [] },
         ],
         todos: [],
+        labels: [],
       },
     }),
   );

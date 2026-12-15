@@ -11,10 +11,13 @@ import {
   restoreHandler,
   reopenHandler,
   deleteHandler,
+  labelHandler,
+  todoLabelsHandler,
+  createTodoLabelHandler,
 } from '../../../lambdas/todos/handlers';
 import { digestInput } from '../../../lambdas/households/pendingParents';
 import { Capability } from '../../../shared/authorizationCapabilities';
-import { TodoApi } from '../../../shared/todoContract';
+import { TodoApi, TodoError } from '../../../shared/todoContract';
 import { MembershipRecordRepository } from '../helpers/membershipRecordRepository';
 
 const draft = { title: '  Tidy the porch  ', assigneeMemberId: 'id-3', dueDate: '2028-02-29' };
@@ -91,6 +94,7 @@ describe('Todo HTTP contracts and authorization', () => {
         Capability.todoComplete,
         Capability.todoDelete,
         Capability.todoEdit,
+        Capability.todoLabelAssign,
       ],
     });
     const query = vi.spyOn(d.repository.todos, 'listActive');
@@ -99,6 +103,7 @@ describe('Todo HTTP contracts and authorization', () => {
     expect(JSON.parse(own.body!)).toEqual({
       members: [{ memberId: 'id-3', displayName: 'child name', color: 'LAKE', allowedActions: [] }],
       todos: [{ ...todo, allowedActions: [Capability.todoComplete] }],
+      labels: [],
     });
     expect(query).toHaveBeenCalledWith('id-1', 'id-3', { limit: 51 });
     expect(JSON.parse((await listHandler(request('sibling'), d)).body!).todos).toEqual([]);
@@ -346,7 +351,10 @@ describe('Todo HTTP contracts and authorization', () => {
       ...target!,
       activationState: 'INACTIVE',
     });
-    expect(JSON.parse((await next('parent', page.nextCursor)).body!)).toEqual({ todos: [] });
+    expect(JSON.parse((await next('parent', page.nextCursor)).body!)).toEqual({
+      todos: [],
+      labels: [],
+    });
     expect((await next('parent', page.nextCursor + '1')).statusCode).toBe(400);
     for (const sub of ['child', 'outsider'])
       expect((await next(sub, page.nextCursor)).statusCode).toBe(400);
@@ -522,7 +530,12 @@ describe('Todo lifecycle and history', () => {
       completedBy: identity,
     });
     expect(completed.allowedActions.sort()).toEqual(
-      [Capability.todoArchive, Capability.todoDelete, Capability.todoReopen].sort(),
+      [
+        Capability.todoArchive,
+        Capability.todoDelete,
+        Capability.todoLabelAssign,
+        Capability.todoReopen,
+      ].sort(),
     );
     expect(await history('child')).toEqual([
       { ...completed, allowedActions: [Capability.todoReopen] },
@@ -759,4 +772,195 @@ it('distinguishes parents and children if profiles are unavailable', async () =>
   expect(JSON.parse(page.body!).todos).toMatchObject([
     { todoId, completedBy: { displayName: 'Parent' }, assignee: { displayName: 'Family member' } },
   ]);
+});
+
+function withQuery(sub: string, query: Record<string, string>) {
+  return Object.assign(request(sub), {
+    rawQueryString: new URLSearchParams(query).toString(),
+    queryStringParameters: query,
+  });
+}
+describe('Todo labels', () => {
+  async function labelFixture() {
+    const data = await fixture();
+    const created = await createTodoLabelHandler(request('parent', { name: '  Bedtime  ' }), data);
+    expect(created.statusCode).toBe(201);
+    const label = JSON.parse(created.body!).label;
+    expect(label).toEqual({ labelId: expect.any(String), displayName: 'Bedtime' });
+    return { ...data, label };
+  }
+
+  it('creates trimmed labels with explicit duplicate validation and case-insensitive prefix suggestions', async () => {
+    const data = await labelFixture();
+    const duplicate = await createTodoLabelHandler(request('parent', { name: ' bedtime ' }), data);
+    expect(duplicate.statusCode).toBe(422);
+    expect(JSON.parse(duplicate.body!).error.fieldErrors).toEqual([
+      expect.objectContaining({ field: 'name', code: TodoError.labelDuplicate }),
+    ]);
+    expect(await data.repository.todos.listLabels('id-1')).toHaveLength(1);
+    for (const name of ['   ', 'a'.repeat(41), ['Bedtime']]) {
+      const invalid = await createTodoLabelHandler(request('parent', { name }), data);
+      expect(invalid.statusCode).toBe(422);
+      expect(JSON.parse(invalid.body!).error.fieldErrors[0]).toMatchObject({
+        field: 'name',
+        code: TodoError.labelName,
+      });
+    }
+    expect(
+      (await createTodoLabelHandler(request('parent', { name: 'Bath' }), data)).statusCode,
+    ).toBe(201);
+    const found = await todoLabelsHandler(withQuery('child', { prefix: ' BE ' }), data);
+    expect(found.statusCode).toBe(200);
+    expect(JSON.parse(found.body!)).toEqual({
+      labels: [{ labelId: data.label.labelId, displayName: 'Bedtime' }],
+    });
+    const all = await todoLabelsHandler(withQuery('child', {}), data);
+    expect(
+      JSON.parse(all.body!).labels.map((label: { displayName: string }) => label.displayName),
+    ).toEqual(['Bath', 'Bedtime']);
+    expect(
+      (
+        await todoLabelsHandler(
+          Object.assign(request('child'), { queryStringParameters: { prefix: 'a'.repeat(41) } }),
+          data,
+        )
+      ).statusCode,
+    ).toBe(422);
+    const outsider = await createTodoLabelHandler(request('outsider', { name: 'bedtime' }), data);
+    expect(outsider.statusCode).toBe(201);
+    expect(JSON.parse(outsider.body!).label.labelId).not.toBe(data.label.labelId);
+    expect(JSON.parse(outsider.body!).label.displayName).toBe('bedtime');
+    expect(
+      JSON.parse((await todoLabelsHandler(withQuery('outsider', { prefix: 'bed' }), data)).body!)
+        .labels,
+    ).toEqual([JSON.parse(outsider.body!).label]);
+    const create = vi.spyOn(data.repository.todos, 'createLabel');
+    expect(await createTodoLabelHandler(request('child', { name: 'Nope' }), data)).toMatchObject({
+      statusCode: 403,
+    });
+    expect(await todoLabelsHandler(withQuery('outsider', { prefix: 'bed' }), data)).toMatchObject({
+      statusCode: 200,
+    });
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('enforces label creation, assignment, completed relabeling, clearing and archive immutability', async () => {
+    const data = await labelFixture();
+    const second = JSON.parse(
+      (await createTodoLabelHandler(request('parent', { name: 'Morning' }), data)).body!,
+    ).label;
+    const childDenied = await createHandler(
+      request('child', { ...draft, labelId: data.label.labelId }),
+      data,
+    );
+    expect(childDenied.statusCode).toBe(403);
+    const foreignLabel = JSON.parse(
+      (await createTodoLabelHandler(request('outsider', { name: 'Foreign' }), data)).body!,
+    ).label;
+    const create = vi.spyOn(data.repository.todos, 'create');
+    const missing = await createHandler(
+      request('parent', { ...draft, labelId: foreignLabel.labelId }, undefined, 'foreign'),
+      data,
+    );
+    expect(missing.statusCode).toBe(404);
+    expect(create).not.toHaveBeenCalled();
+    const created = await createHandler(
+      request('parent', { ...draft, labelId: data.label.labelId }, undefined, 'labeled'),
+      data,
+    );
+    expect(created.statusCode).toBe(201);
+    const todo = JSON.parse(created.body!).todo;
+    expect(todo).toMatchObject({ labelId: data.label.labelId });
+    const childList = JSON.parse((await listHandler(request('child'), data)).body!);
+    expect(childList.labels).toEqual([
+      { ...data.label, usedByCaller: true },
+      { ...second, usedByCaller: false },
+    ]);
+    const siblingList = JSON.parse((await listHandler(request('sibling'), data)).body!);
+    expect(siblingList.labels).toEqual([
+      { ...data.label, usedByCaller: false },
+      { ...second, usedByCaller: false },
+    ]);
+    expect(siblingList.todos).toEqual([]);
+    expect(
+      JSON.parse((await listHandler(withQuery('child', { labelId: second.labelId }), data)).body!),
+    ).toMatchObject({ todos: [], labels: expect.any(Array) });
+    expect(
+      JSON.parse((await listHandler(withQuery('parent', { labelId: second.labelId }), data)).body!)
+        .todos,
+    ).toEqual([]);
+    expect(
+      JSON.parse(
+        (await listHandler(withQuery('parent', { labelId: foreignLabel.labelId }), data)).body!,
+      ).todos,
+    ).toEqual([]);
+    expect((await listHandler(withQuery('child', { labelId: 'bad#id' }), data)).statusCode).toBe(
+      400,
+    );
+    expect(
+      (
+        await listHandler(
+          Object.assign(request('child'), { queryStringParameters: { other: 'x' } }),
+          data,
+        )
+      ).statusCode,
+    ).toBe(400);
+    const completed = await completeHandler(request('child', { version: 1 }, todo.todoId), data);
+    expect(completed.statusCode).toBe(200);
+    const before = await data.repository.todos.get('id-1', todo.todoId);
+    expect(
+      (
+        await labelHandler(
+          request('child', { version: 2, labelId: second.labelId }, todo.todoId),
+          data,
+        )
+      ).statusCode,
+    ).toBe(403);
+    const relabeled = await labelHandler(
+      request('parent', { version: 2, labelId: second.labelId }, todo.todoId),
+      data,
+    );
+    expect(relabeled.statusCode).toBe(200);
+    const labeledTodo = JSON.parse(relabeled.body!).todo;
+    expect(labeledTodo).toMatchObject({
+      labelId: second.labelId,
+      status: 'COMPLETE',
+      version: 3,
+      completedAt: before?.completedAt,
+      completedBy: expect.any(Object),
+    });
+    const history = JSON.parse(
+      (await historyHandler(withQuery('parent', { labelId: second.labelId }), data)).body!,
+    );
+    expect(history.todos).toContainEqual(expect.objectContaining({ todoId: todo.todoId }));
+    const childHistory = JSON.parse(
+      (await historyHandler(withQuery('sibling', { labelId: second.labelId }), data)).body!,
+    );
+    expect(childHistory.todos).toEqual([]);
+    const cleared = await labelHandler(
+      request('parent', { version: 3, labelId: null }, todo.todoId),
+      data,
+    );
+    expect(cleared.statusCode).toBe(200);
+    expect(JSON.parse(cleared.body!).todo).not.toHaveProperty('labelId');
+    expect(
+      JSON.parse(
+        (await historyHandler(withQuery('parent', { labelId: second.labelId }), data)).body!,
+      ).todos,
+    ).toEqual([]);
+    const archived = await archiveHandler(request('parent', { version: 4 }, todo.todoId), data);
+    expect(archived.statusCode).toBe(200);
+    const archivedBefore = await data.repository.todos.get('id-1', todo.todoId);
+    const deniedArchive = await labelHandler(
+      request('parent', { version: 5, labelId: data.label.labelId }, todo.todoId),
+      data,
+    );
+    expect(deniedArchive.statusCode).toBe(409);
+    expect(await data.repository.todos.get('id-1', todo.todoId)).toEqual(archivedBefore);
+    const invalid = await labelHandler(
+      request('parent', { version: 5, labelId: 'bad#id' }, todo.todoId),
+      data,
+    );
+    expect(invalid.statusCode).toBe(422);
+  });
 });

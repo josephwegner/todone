@@ -1,4 +1,8 @@
-import { MAX_TODO_TITLE_LENGTH, type TodoMessages } from '../../shared/todoContract';
+import {
+  MAX_TODO_LABEL_LENGTH,
+  MAX_TODO_TITLE_LENGTH,
+  type TodoMessages,
+} from '../../shared/todoContract';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from 'yaml';
@@ -96,3 +100,7 @@ function readCatalog(): LambdaMessages {
 
 export const messages = readCatalog();
 messages.todoApi.title = messages.todoApi.title.replace('{limit}', String(MAX_TODO_TITLE_LENGTH));
+messages.todoApi.labelName = messages.todoApi.labelName.replace(
+  '{limit}',
+  String(MAX_TODO_LABEL_LENGTH),
+);

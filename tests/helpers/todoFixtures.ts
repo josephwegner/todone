@@ -49,8 +49,13 @@ export async function openTodos(
   await installSessionHttpFixture(page.context(), async (route, caller) => {
     const request = route.request();
     expect(caller).toBe(account);
+    const path = new URL(request.url()).pathname;
+    if (request.method() === 'GET' && path === TodoApi.labels) {
+      await route.fulfill({ headers: { 'cache-control': 'no-store' }, json: { labels: [] } });
+      return;
+    }
     if (request.method() === 'GET') {
-      expect(new URL(request.url()).pathname).toBe(TodoApi.list);
+      expect(path).toBe(TodoApi.list);
       if (request.headers()[TodoApi.viewHeader] === TodoApi.assigneesView) {
         expect(account).toBe('parentone');
         await route.fulfill({ headers: { 'cache-control': 'no-store' }, json: { members } });
@@ -59,7 +64,10 @@ export async function openTodos(
       expect(todos.every((todo) => members.some((m) => m.memberId === todo.assigneeMemberId))).toBe(
         true,
       );
-      await route.fulfill({ headers: { 'cache-control': 'no-store' }, json: { members, todos } });
+      await route.fulfill({
+        headers: { 'cache-control': 'no-store' },
+        json: { members, todos, labels: [] },
+      });
       return;
     }
     expect(request.method()).toBe('POST');

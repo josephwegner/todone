@@ -65,6 +65,7 @@ const childAllowed = [
   Capability.todoIdentityRead,
   Capability.todoHistory,
   Capability.todoComplete,
+  Capability.todoLabelsRead,
   Capability.householdRead,
   Capability.profileSelfRead,
   Capability.profileSelfUpdate,
@@ -81,6 +82,8 @@ const parentAllowed = [
   Capability.todoEdit,
   Capability.todoArchive,
   Capability.todoDelete,
+  Capability.todoLabelCreate,
+  Capability.todoLabelAssign,
   Capability.todoAssign,
   Capability.todoListHousehold,
   Capability.childCreate,
@@ -292,6 +295,7 @@ describe('Todo lifecycle policy', () => {
               [Capability.todoArchive, isParent && status !== 'ARCHIVED'],
               [Capability.todoRestore, isParent && status === 'ARCHIVED'],
               [Capability.todoDelete, isParent],
+              [Capability.todoLabelAssign, isParent && status !== 'ARCHIVED'],
               [
                 Capability.todoReopen,
                 status === 'COMPLETE' && (isParent || (own && completedBy === actor.sub)),
@@ -335,10 +339,12 @@ it('publishes only eligible transitions on Todo rows and assignment choices', ()
     Capability.todoComplete,
     Capability.todoDelete,
     Capability.todoEdit,
+    Capability.todoLabelAssign,
   ]);
   expect(allowedActions(parent, completed)).toEqual([
     Capability.todoArchive,
     Capability.todoDelete,
+    Capability.todoLabelAssign,
     Capability.todoReopen,
   ]);
   expect(allowedActions(parent, archived)).toEqual([Capability.todoDelete, Capability.todoRestore]);

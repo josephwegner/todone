@@ -1,4 +1,8 @@
-import { MAX_TODO_TITLE_LENGTH, type TodoMessages } from '../../shared/todoContract';
+import {
+  MAX_TODO_LABEL_LENGTH,
+  MAX_TODO_TITLE_LENGTH,
+  type TodoMessages,
+} from '../../shared/todoContract';
 import { app } from '../../app.config';
 import rawEnglishCatalog from './en.yml?raw';
 import { parse } from 'yaml';
@@ -171,6 +175,31 @@ interface EnglishMessages {
     titleHelp: string;
     assign: string;
     dueDate: string;
+    label: string;
+    labelOptional: string;
+    labelHelp: string;
+    labelSelected: string;
+    labelClear: string;
+    labelLoading: string;
+    labelLoadFailed: string;
+    labelNoMatches: string;
+    labelCreate: string;
+    labelCreating: string;
+    labelCreateFailed: string;
+    labelSelect: string;
+    labelExists: string;
+    labelCreated: string;
+    labelCleared: string;
+    allLabels: string;
+    editLabel: string;
+    editLabelHeading: string;
+    labelUpdated: string;
+    filterLabel: string;
+    clearFilter: string;
+    filterUsed: string;
+    filterOther: string;
+    filteredEmpty: string;
+    filteredHistoryEmpty: string;
     validation: string;
     saving: string;
     failed: string;
@@ -281,3 +310,11 @@ interface EnglishMessages {
 export const messages = parse(rawEnglishCatalog) as EnglishMessages;
 messages.session.upgradeHelp = messages.session.upgradeHelp.replace('{appName}', () => app.name);
 messages.todoApi.title = messages.todoApi.title.replace('{limit}', String(MAX_TODO_TITLE_LENGTH));
+messages.todoApi.labelName = messages.todoApi.labelName.replace(
+  '{limit}',
+  String(MAX_TODO_LABEL_LENGTH),
+);
+messages.todos.labelHelp = messages.todos.labelHelp.replace(
+  '{limit}',
+  String(MAX_TODO_LABEL_LENGTH),
+);

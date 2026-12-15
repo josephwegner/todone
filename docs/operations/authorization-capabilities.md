@@ -44,9 +44,18 @@ labels in the browser describe represented members; they do not decide action vi
 - Own recovery-email read/staging with native provider verification unchanged.
 
 Public authentication, JWT/session verification, registration-gate trigger, IAM and operator repair
-retain their separate boundaries. The Todo extension covers creation, assignment, scoped active lists, completion and safe readback.
-See the authorization matrix for eligibility. Labels, history and scheduling remain separate changes.
-Future child-associated entities must also extend the existing removal cascade.
+retain their separate boundaries. The Todo extension covers creation, assignment, scoped active and
+history lists, completion, lifecycle correction/archive/deletion, label option/creation/assignment
+and safe readback. See the authorization matrix for eligibility. Daily and weekly/monthly recurrence
+scheduling remain later changes. Future child-associated entities must also extend the existing
+removal cascade.
+
+Label operations use `todo.labels.read` (active member, household labels and prefix suggestions),
+`todo.label.create` (active parent, case-folded household uniqueness) and `todo.label.assign`
+(active parent on active or completed Todo, archived denied). Filtering reuses `todo.list` and
+`todo.history` after role scoping; label IDs never grant target access. All three keys are covered
+by policy tables plus endpoint allow/role/cross-household/lifecycle and denial-before-side-effect
+tests.
 
 ## Compatibility and rollback
 

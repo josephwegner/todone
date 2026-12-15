@@ -24,6 +24,9 @@ import {
   reopenHandler as reopenTodo,
   deleteHandler as deleteTodo,
   completeHandler as completeTodo,
+  labelHandler as labelTodo,
+  todoLabelsHandler as listTodoLabels,
+  createTodoLabelHandler as createTodoLabel,
 } from '../lambdas/todos/handlers';
 import { simulateLambda } from './lambdaSimulator';
 import { handler as healthHandler } from '../lambdas/health/index';
@@ -63,8 +66,11 @@ app.use(
 for (const [method, path, handler] of [
   ['get', TodoApi.list, listTodos],
   ['post', TodoApi.create, createTodo],
+  ['get', TodoApi.labels, listTodoLabels],
+  ['post', TodoApi.labels, createTodoLabel],
   ['get', TodoApi.history, historyTodo],
   ['put', TodoApi.editRoute, editTodo],
+  ['put', TodoApi.labelRoute, labelTodo],
   ['post', TodoApi.archiveRoute, archiveTodo],
   ['post', TodoApi.restoreRoute, restoreTodo],
   ['post', TodoApi.reopenRoute, reopenTodo],

@@ -11,13 +11,17 @@ import {
   TodoError,
   isTodoIdentifier,
   isValidDueDate,
+  isValidTodoLabelName,
   isValidTodoTitle,
+  normalizeTodoLabelName,
   type ActiveTodo,
   type HistoricalTodo,
   type TodoIdentity,
+  type TodoLabel,
+  type TodoLabelOption,
   type CompletedTodo,
   type TodoMember,
-  type CreateTodoInput,
+  type EditTodoInput,
 } from '../../shared/todoContract';
 import {
   allowedActions,
@@ -58,14 +62,19 @@ import {
   type ApiFieldError,
 } from '../shared/responses';
 import {
+  activeKey,
+  activeLabelKey,
+  activeLabelPrefix,
+  activePrefix,
   historyKey,
+  historyLabelKey,
+  historyLabelPrefix,
   historyPrefix,
   type HistoryTodoRecord,
-  activeKey,
-  activePrefix,
   type TodoRecord,
   type ActiveTodoRecord,
   type CompletedTodoRecord,
+  type TodoCreateRequest,
 } from './repository';
 
 interface Dependencies {
@@ -76,6 +85,7 @@ interface Context {
   repository: HouseholdRepository;
   principal: ActivePrincipal;
   requestId: string;
+  query: Record<string, string>;
 }
 function invalid(requestId: string) {
   return errorResponse(
@@ -102,11 +112,31 @@ function conflict(requestId: string) {
   );
 }
 
+function readQuery(event: Event, allowed: readonly string[]): Record<string, string> | null {
+  const values: Record<string, string> = {};
+  const add = (key: string, value: string) => {
+    if (!allowed.includes(key)) return false;
+    if (values[key] !== undefined) return values[key] === value;
+    values[key] = value;
+    return true;
+  };
+  if (event.rawQueryString) {
+    for (const [key, value] of new URLSearchParams(event.rawQueryString)) {
+      if (!add(key, value)) return null;
+    }
+  }
+  for (const [key, value] of Object.entries(event.queryStringParameters ?? {})) {
+    if (typeof value !== 'string' || !add(key, value)) return null;
+  }
+  return values;
+}
+
 /** API Gateway verifies the caller. Only resolved active membership can select a partition. */
 function todoHandler(
   route: string,
   permission: CapabilityKey,
   operation: (event: Event, context: Context) => Promise<Response>,
+  allowedQuery: readonly string[] = [],
 ) {
   return (event: Event, deps: Dependencies = {}) =>
     handleObservedRequest(event, route, async (requestId) => {
@@ -117,9 +147,9 @@ function todoHandler(
         const principal = await resolvePrincipal(repository, identity);
         if (!enforceCapability(principal, permission) || !isActivePrincipal(principal))
           return capabilityFailureResponse(principal, requestId);
-        if (event.rawQueryString || Object.keys(event.queryStringParameters ?? {}).length)
-          return invalid(requestId);
-        return await operation(event, { repository, principal, requestId });
+        const query = readQuery(event, allowedQuery);
+        if (!query) return invalid(requestId);
+        return await operation(event, { repository, principal, requestId, query });
       } catch {
         return errorResponse(
           HttpStatus.internalServerError,
@@ -157,12 +187,13 @@ function todoContext(record: TodoRecord): PolicyContext {
   };
 }
 function todoFields(principal: ActivePrincipal, record: TodoRecord) {
-  const { todoId, title, assigneeMemberId, dueDate, version } = record;
+  const { todoId, title, assigneeMemberId, dueDate, labelId, version } = record;
   return {
     todoId,
     title,
     assigneeMemberId,
     ...(dueDate ? { dueDate } : {}),
+    ...(labelId ? { labelId } : {}),
     version,
     allowedActions: allowedActions(principal, todoContext(record)),
   };
@@ -212,6 +243,19 @@ async function listMembers(
   });
 }
 
+async function labelOptions({ repository, principal }: Context): Promise<TodoLabelOption[]> {
+  const { householdId, memberId } = principal;
+  const [labels, used] = await Promise.all([
+    repository.todos.listLabels(householdId),
+    repository.todos.listUsedLabelIds(householdId, memberId),
+  ]);
+  return labels.map(({ labelId, displayName }) => ({
+    labelId,
+    displayName,
+    usedByCaller: used.has(labelId),
+  }));
+}
+
 const MISSING_PROFILE = 'TODO_PROFILE_MISSING';
 const PAGE_SIZE = 50;
 function readCursor(
@@ -240,22 +284,38 @@ export const listHandler = todoHandler(
   TodoApi.list,
   Capability.todoList,
   async (event, context) => {
-    const { principal, repository, requestId } = context;
+    const { principal, repository, requestId, query } = context;
+    const labelId = query[TodoApi.labelQuery];
+    if (labelId !== undefined && !isTodoIdentifier(labelId)) return invalid(requestId);
     const household = decide(principal, Capability.todoListHousehold).allowed;
     const scope = household ? undefined : principal.memberId;
     const cursor = header(event, TodoApi.cursorHeader);
     const view = header(event, TodoApi.viewHeader);
     if (view !== undefined) {
-      if (view !== TodoApi.assigneesView || cursor !== undefined) return invalid(requestId);
+      if (view !== TodoApi.assigneesView || cursor !== undefined || labelId !== undefined)
+        return invalid(requestId);
       if (!household) return capabilityFailureResponse(principal, requestId);
       return json(HttpStatus.ok, { members: await listMembers(context, true) });
     }
-    const pagination = readCursor(cursor, principal, TodoApi.list, scope, activePrefix(scope));
+    const cursorScope = labelId === undefined ? scope : `${scope ?? ''}\0label:${labelId}`;
+    const prefix = labelId === undefined ? activePrefix(scope) : activeLabelPrefix(labelId, scope);
+    const pagination = readCursor(cursor, principal, TodoApi.list, cursorScope, prefix);
     if (!pagination) return invalid(requestId);
     const { after, cursorFor } = pagination;
-    const [members, records] = await Promise.all([
+    const [members, records, labels] = await Promise.all([
       after === undefined ? listMembers(context, household) : undefined,
-      repository.todos.listActive(principal.householdId, scope, { after, limit: PAGE_SIZE + 1 }),
+      labelId === undefined
+        ? repository.todos.listActive(principal.householdId, scope, {
+            after,
+            limit: PAGE_SIZE + 1,
+          })
+        : repository.todos.listActive(
+            principal.householdId,
+            scope,
+            { after, limit: PAGE_SIZE + 1 },
+            labelId,
+          ),
+      labelOptions(context),
     ]);
     const page = records.slice(0, PAGE_SIZE);
     const memberIds = new Set(members?.map((member) => member.memberId));
@@ -287,10 +347,16 @@ export const listHandler = todoHandler(
     const todos = page
       .filter((record) => memberIds.has(record.assigneeMemberId))
       .map((record) => activeView(principal, record));
+    const last = page[PAGE_SIZE - 1];
+    const lastKey =
+      last === undefined
+        ? undefined
+        : (labelId === undefined ? activeKey(last) : activeLabelKey(last)).sk;
     const nextCursor =
-      records.length > PAGE_SIZE ? cursorFor(activeKey(page[PAGE_SIZE - 1]!).sk) : undefined;
-    return json(HttpStatus.ok, { members, todos, nextCursor });
+      records.length > PAGE_SIZE && lastKey !== undefined ? cursorFor(lastKey) : undefined;
+    return json(HttpStatus.ok, { members, todos, labels, nextCursor });
   },
+  [TodoApi.labelQuery],
 );
 
 function readBody(
@@ -313,11 +379,13 @@ function readBody(
     return { error: invalid(requestId) };
   return { body: value as Record<string, unknown> };
 }
-const metadataFields = ['title', 'assigneeMemberId', 'dueDate'];
+const metadataFields = ['title', 'assigneeMemberId', 'dueDate', 'labelId'];
 function validateMetadata(
-  { title, assigneeMemberId, dueDate }: Record<string, unknown>,
+  body: Record<string, unknown>,
   requestId: string,
-): { input: CreateTodoInput } | { error: Response } {
+  allowNullLabel: boolean,
+): { input: EditTodoInput } | { error: Response } {
+  const { title, assigneeMemberId, dueDate, labelId } = body;
   const errors: ApiFieldError[] = [];
   if (!isValidTodoTitle(title))
     errors.push({ field: 'title', code: TodoError.title, message: messages.todoApi.title });
@@ -329,14 +397,27 @@ function validateMetadata(
     });
   if (dueDate !== undefined && !isValidDueDate(dueDate))
     errors.push({ field: 'dueDate', code: TodoError.dueDate, message: messages.todoApi.dueDate });
+  const hasLabelField = Object.hasOwn(body, 'labelId');
+  if (
+    hasLabelField &&
+    labelId !== undefined &&
+    !(allowNullLabel && labelId === null) &&
+    !isTodoIdentifier(labelId)
+  )
+    errors.push({ field: 'labelId', code: TodoError.label, message: messages.todoApi.label });
   if (errors.length) return { error: validationFailedResponse(requestId, errors) };
   return {
     input: {
       title: (title as string).trim(),
       assigneeMemberId: assigneeMemberId as string,
       ...(dueDate ? { dueDate: dueDate as string } : {}),
+      ...(hasLabelField ? { labelId: labelId as string | null | undefined } : {}),
     },
   };
+}
+async function readableLabel(context: Context, labelId: string) {
+  const label = await context.repository.todos.getLabel(context.principal.householdId, labelId);
+  return label;
 }
 export const createHandler = todoHandler(
   TodoApi.create,
@@ -353,11 +434,15 @@ export const createHandler = todoHandler(
       );
     const parsed = readBody(event, requestId, metadataFields);
     if ('error' in parsed) return parsed.error;
-    const validated = validateMetadata(parsed.body, requestId);
+    const validated = validateMetadata(parsed.body, requestId, false);
     if ('error' in validated) return validated.error;
+    if (validated.input.labelId === null) return invalid(requestId);
     const { householdId, memberId, sub } = principal;
-    const request = {
-      ...validated.input,
+    const request: TodoCreateRequest = {
+      title: validated.input.title,
+      assigneeMemberId: validated.input.assigneeMemberId,
+      ...(validated.input.dueDate ? { dueDate: validated.input.dueDate } : {}),
+      ...(typeof validated.input.labelId === 'string' ? { labelId: validated.input.labelId } : {}),
       householdId,
       callerMemberId: memberId,
       callerSub: sub,
@@ -367,6 +452,19 @@ export const createHandler = todoHandler(
     if (!target) return unavailable(requestId);
     if (!enforceCapability(principal, Capability.todoAssign, assigneeContext(householdId, target)))
       return capabilityFailureResponse(principal, requestId);
+    if (request.labelId !== undefined) {
+      if (!(await readableLabel(context, request.labelId))) return unavailable(requestId);
+      if (
+        !enforceCapability(principal, Capability.todoLabelAssign, {
+          kind: 'todo',
+          householdId,
+          assigneeMemberId: target.memberId,
+          status: TodoStatus.active,
+          version: 1,
+        })
+      )
+        return capabilityFailureResponse(principal, requestId);
+    }
     const result =
       (await repository.todos.findCreateReplay(request)) ??
       (await repository.todos.create(request));
@@ -472,33 +570,52 @@ export const historyHandler = todoHandler(
   TodoApi.history,
   Capability.todoHistory,
   async (event, context) => {
-    const { principal, repository, requestId } = context;
+    const { principal, repository, requestId, query } = context;
+    const labelId = query[TodoApi.labelQuery];
+    if (labelId !== undefined && !isTodoIdentifier(labelId)) return invalid(requestId);
     if (header(event, TodoApi.viewHeader) !== undefined) return invalid(requestId);
     const household = decide(principal, Capability.todoHistoryHousehold).allowed;
     const scope = household ? undefined : principal.memberId;
+    const cursorScope = labelId === undefined ? scope : `${scope ?? ''}\0label:${labelId}`;
+    const prefix =
+      labelId === undefined ? historyPrefix(scope) : historyLabelPrefix(labelId, scope);
     const pagination = readCursor(
       header(event, TodoApi.cursorHeader),
       principal,
       TodoApi.history,
-      scope,
-      historyPrefix(scope),
+      cursorScope,
+      prefix,
     );
     if (!pagination) return invalid(requestId);
     const { after, cursorFor } = pagination;
-    const records = await repository.todos.listHistory(principal.householdId, scope, {
-      after,
-      limit: PAGE_SIZE + 1,
-    });
+    const [records, labels] = await Promise.all([
+      labelId === undefined
+        ? repository.todos.listHistory(principal.householdId, scope, {
+            after,
+            limit: PAGE_SIZE + 1,
+          })
+        : repository.todos.listHistory(
+            principal.householdId,
+            scope,
+            { after, limit: PAGE_SIZE + 1 },
+            labelId,
+          ),
+      labelOptions(context),
+    ]);
     const page = records.slice(0, PAGE_SIZE);
     const todos = (await Promise.all(page.map(historyPresenter(context)))).filter(
       (todo) => todo !== null,
     );
+    const last = page[PAGE_SIZE - 1];
+    const lastKey =
+      last === undefined
+        ? undefined
+        : (labelId === undefined ? historyKey(last, scope) : historyLabelKey(last, scope)).sk;
     const nextCursor =
-      records.length > PAGE_SIZE
-        ? cursorFor(historyKey(page[PAGE_SIZE - 1]!, scope).sk)
-        : undefined;
-    return json(HttpStatus.ok, { todos, nextCursor });
+      records.length > PAGE_SIZE && lastKey !== undefined ? cursorFor(lastKey) : undefined;
+    return json(HttpStatus.ok, { todos, labels, nextCursor });
   },
+  [TodoApi.labelQuery],
 );
 
 async function currentConflict(context: Context, todo: TodoRecord | null) {
@@ -529,6 +646,7 @@ async function readCompletion(context: Context, todo: TodoRecord | null) {
 const operations = {
   complete: Capability.todoComplete,
   edit: Capability.todoEdit,
+  label: Capability.todoLabelAssign,
   archive: Capability.todoArchive,
   restore: Capability.todoRestore,
   reopen: Capability.todoReopen,
@@ -537,6 +655,7 @@ const operations = {
 function mutationHandler(route: string, operation: keyof typeof operations, gate: CapabilityKey) {
   const fields = ['version'];
   if (operation === 'edit') fields.push(...metadataFields);
+  if (operation === 'label') fields.push('labelId');
   if (operation === 'delete') fields.push('confirmation');
   return todoHandler(route, gate, async (event, context) => {
     const { principal, repository, requestId } = context;
@@ -558,6 +677,14 @@ function mutationHandler(route: string, operation: keyof typeof operations, gate
           message: messages.todoApi.confirmation,
         },
       ]);
+    if (
+      operation === 'label' &&
+      parsed.body.labelId !== null &&
+      !isTodoIdentifier(parsed.body.labelId)
+    )
+      return validationFailedResponse(requestId, [
+        { field: 'labelId', code: TodoError.label, message: messages.todoApi.label },
+      ]);
     const todo = await repository.todos.get(householdId, todoId);
     if (!todo || !enforceCapability(principal, Capability.todoRead, todoContext(todo)))
       return unavailable(requestId);
@@ -575,7 +702,7 @@ function mutationHandler(route: string, operation: keyof typeof operations, gate
     switch (operation) {
       case 'edit': {
         if (todo.status !== TodoStatus.active) return currentConflict(context, todo);
-        const validated = validateMetadata(parsed.body, requestId);
+        const validated = validateMetadata(parsed.body, requestId, true);
         if ('error' in validated) return validated.error;
         const target = await repository.getHouseholdMemberTarget(
           householdId,
@@ -586,7 +713,25 @@ function mutationHandler(route: string, operation: keyof typeof operations, gate
           !enforceCapability(principal, Capability.todoAssign, assigneeContext(householdId, target))
         )
           return unavailable(requestId);
+        if (
+          validated.input.labelId !== undefined &&
+          validated.input.labelId !== null &&
+          !(await readableLabel(context, validated.input.labelId))
+        )
+          return unavailable(requestId);
+        if (
+          validated.input.labelId !== undefined &&
+          !enforceCapability(principal, Capability.todoLabelAssign, todoContext(todo))
+        )
+          return capabilityFailureResponse(principal, requestId);
         updated = await repository.todos.edit({ ...caller, todo, input: validated.input });
+        break;
+      }
+      case 'label': {
+        const labelId = parsed.body.labelId as string | null;
+        if (labelId !== null && !(await readableLabel(context, labelId)))
+          return unavailable(requestId);
+        updated = await repository.todos.setLabel({ ...caller, todo, labelId });
         break;
       }
       case 'complete': {
@@ -628,3 +773,57 @@ export const completeHandler = mutationHandler(
   'complete',
   Capability.todoList,
 );
+
+export const todoLabelsHandler = todoHandler(
+  TodoApi.labels,
+  Capability.todoLabelsRead,
+  async (event, context) => {
+    const { repository, principal, requestId, query } = context;
+    const prefix = query[TodoApi.prefixQuery] ?? '';
+    if ([...normalizeTodoLabelName(prefix)].length > 40)
+      return validationFailedResponse(requestId, [
+        { field: 'prefix', code: TodoError.labelName, message: messages.todoApi.labelName },
+      ]);
+    const labels = await repository.todos.suggestLabels(principal.householdId, prefix);
+    const value: TodoLabel[] = labels.map(({ labelId, displayName }) => ({
+      labelId,
+      displayName,
+    }));
+    return json(HttpStatus.ok, { labels: value });
+  },
+  [TodoApi.prefixQuery],
+);
+export const createTodoLabelHandler = todoHandler(
+  TodoApi.labels,
+  Capability.todoLabelCreate,
+  async (event, context) => {
+    const { repository, principal, requestId } = context;
+    const parsed = readBody(event, requestId, ['name']);
+    if ('error' in parsed) return parsed.error;
+    const { name } = parsed.body;
+    if (!isValidTodoLabelName(name))
+      return validationFailedResponse(requestId, [
+        { field: 'name', code: TodoError.labelName, message: messages.todoApi.labelName },
+      ]);
+    const result = await repository.todos.createLabel(
+      principal.householdId,
+      normalizeTodoLabelName(name),
+    );
+    if (result.kind === 'duplicate')
+      return validationFailedResponse(requestId, [
+        {
+          field: 'name',
+          code: TodoError.labelDuplicate,
+          message: messages.todoApi.labelDuplicate,
+        },
+      ]);
+    if (result.kind === 'conflict') return conflict(requestId);
+    return json(HttpStatus.created, {
+      label: {
+        labelId: result.label.labelId,
+        displayName: result.label.displayName,
+      } satisfies TodoLabel,
+    });
+  },
+);
+export const labelHandler = mutationHandler(TodoApi.labelRoute, 'label', Capability.todoManage);

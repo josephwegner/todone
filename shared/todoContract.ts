@@ -2,11 +2,15 @@ import type { CapabilityKey } from './authorizationCapabilities';
 import type { ProfileColorId } from './profilePalette';
 
 const collection = '/api/v1/todos';
+const labels = `${collection}/labels`;
 const item = (todoId: string) => `${collection}/${encodeURIComponent(todoId)}`;
 const itemRoute = `${collection}/{todoId}`;
-export type TodoMutation = 'edit' | 'archive' | 'restore' | 'reopen' | 'delete';
+export type TodoMutation = 'edit' | 'archive' | 'restore' | 'reopen' | 'delete' | 'label';
 export const TodoApi = {
   list: collection,
+  labels,
+  labelRoute: `${itemRoute}/label`,
+  label: (todoId: string) => `${item(todoId)}/label`,
   history: `${collection}/history`,
   editRoute: itemRoute,
   deleteRoute: itemRoute,
@@ -24,6 +28,8 @@ export const TodoApi = {
   cursorHeader: 'x-todo-cursor',
   viewHeader: 'x-todo-view',
   assigneesView: 'assignees',
+  labelQuery: 'labelId',
+  prefixQuery: 'prefix',
 } as const;
 
 export const TodoStatus = { active: 'ACTIVE', complete: 'COMPLETE', archived: 'ARCHIVED' } as const;
@@ -34,8 +40,12 @@ export const TodoError = {
   version: 'INVALID_TODO_VERSION',
   conflict: 'TODO_CONFLICT',
   confirmation: 'TODO_CONFIRMATION_REQUIRED',
+  label: 'INVALID_TODO_LABEL',
+  labelName: 'INVALID_TODO_LABEL_NAME',
+  labelDuplicate: 'TODO_LABEL_DUPLICATE',
 } as const;
 export const MAX_TODO_TITLE_LENGTH = 200;
+export const MAX_TODO_LABEL_LENGTH = 40;
 export interface TodoMessages {
   confirmation: string;
   parent: string;
@@ -43,6 +53,9 @@ export interface TodoMessages {
   title: string;
   assignee: string;
   dueDate: string;
+  label: string;
+  labelName: string;
+  labelDuplicate: string;
   version: string;
   invalidRequest: string;
   invalidKey: string;
@@ -55,6 +68,21 @@ export interface CreateTodoInput {
   title: string;
   assigneeMemberId: string;
   dueDate?: string;
+  labelId?: string;
+}
+export type EditTodoInput = Omit<CreateTodoInput, 'labelId'> & { labelId?: string | null };
+export interface TodoLabel {
+  labelId: string;
+  displayName: string;
+}
+export interface TodoLabelOption extends TodoLabel {
+  usedByCaller: boolean;
+}
+export interface TodoLabelList {
+  labels: TodoLabel[];
+}
+export interface TodoLabelAssignmentInput {
+  labelId: string | null;
 }
 export interface ActiveTodo extends CreateTodoInput {
   todoId: string;
@@ -78,6 +106,7 @@ export interface HistoricalTodo extends Omit<ActiveTodo, 'status'> {
 }
 export interface TodoHistoryPage {
   todos: HistoricalTodo[];
+  labels: TodoLabelOption[];
   nextCursor?: string;
 }
 export interface TodoMember extends TodoIdentity {
@@ -90,10 +119,12 @@ export interface TodoAssignees {
 }
 export interface TodoList extends TodoAssignees {
   todos: ActiveTodo[];
+  labels: TodoLabelOption[];
 }
 export interface TodoPage {
   todos: ActiveTodo[];
   members?: TodoMember[];
+  labels?: TodoLabelOption[];
   nextCursor?: string;
 }
 export interface CompletedTodo {
@@ -103,6 +134,17 @@ export interface CompletedTodo {
 }
 export function isTodoIdentifier(value: unknown): value is string {
   return typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
+}
+export function normalizeTodoLabelName(value: string): string {
+  return value.trim();
+}
+export function todoLabelComparisonKey(value: string): string {
+  return normalizeTodoLabelName(value).toLowerCase();
+}
+export function isValidTodoLabelName(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const name = normalizeTodoLabelName(value);
+  return name.length > 0 && [...name].length <= MAX_TODO_LABEL_LENGTH;
 }
 export function isValidTodoTitle(value: unknown): value is string {
   if (typeof value !== 'string') return false;
