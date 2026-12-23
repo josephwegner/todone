@@ -53,10 +53,7 @@ variable "domain_name" {
   default     = ""
 
   validation {
-    condition = (
-      var.domain_name == "" ||
-      (!contains(var.domain_name, "://") && !contains(var.domain_name, "/") && !contains(var.domain_name, " "))
-    )
+    condition     = var.domain_name == "" || can(regex("^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$", var.domain_name))
     error_message = "domain_name must be an empty string or a bare hostname such as todone.joewegner.com."
   }
 }

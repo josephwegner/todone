@@ -134,7 +134,7 @@ resource "aws_cognito_user_pool" "todone" {
   }
 
   lambda_config {
-    pre_sign_up = module.pre_signup_lambda.qualified_arn
+    pre_sign_up = module.pre_signup_lambda.function_arn
   }
 
   tags = {
@@ -300,7 +300,7 @@ module "pre_signup_lambda" {
 resource "aws_lambda_permission" "cognito_pre_signup" {
   statement_id  = "AllowCognitoPreSignup"
   action        = "lambda:InvokeFunction"
-  function_name = module.pre_signup_lambda.qualified_arn
+  function_name = module.pre_signup_lambda.function_name
   principal     = "cognito-idp.amazonaws.com"
   source_arn    = aws_cognito_user_pool.todone.arn
 }
@@ -424,200 +424,200 @@ module "api" {
   routes = [
     {
       route_key     = "GET /api/v1/session"
-      function_arn  = module.lambdas["session"].alias_invoke_arn
-      function_name = module.lambdas["session"].qualified_arn
+      function_arn  = module.lambdas["session"].invoke_arn
+      function_name = module.lambdas["session"].function_name
       auth_required = true
     },
     {
       route_key     = "GET /api/v1/memberships/current"
-      function_arn  = module.lambdas["current-membership"].alias_invoke_arn
-      function_name = module.lambdas["current-membership"].qualified_arn
+      function_arn  = module.lambdas["current-membership"].invoke_arn
+      function_name = module.lambdas["current-membership"].function_name
       auth_required = true
     },
     {
       route_key     = "POST /api/v1/households"
-      function_arn  = module.lambdas["create-household"].alias_invoke_arn
-      function_name = module.lambdas["create-household"].qualified_arn
+      function_arn  = module.lambdas["create-household"].invoke_arn
+      function_name = module.lambdas["create-household"].function_name
       auth_required = true
     },
     {
       route_key     = "GET /api/v1/profiles/me"
-      function_arn  = module.lambdas["profile"].alias_invoke_arn
-      function_name = module.lambdas["profile"].qualified_arn
+      function_arn  = module.lambdas["profile"].invoke_arn
+      function_name = module.lambdas["profile"].function_name
       auth_required = true
     },
     {
       route_key     = "PUT /api/v1/profiles/me"
-      function_arn  = module.lambdas["profile"].alias_invoke_arn
-      function_name = module.lambdas["profile"].qualified_arn
+      function_arn  = module.lambdas["profile"].invoke_arn
+      function_name = module.lambdas["profile"].function_name
       auth_required = true
     },
     {
       route_key     = "GET /api/v1/family-members"
-      function_arn  = module.lambdas["family-directory"].alias_invoke_arn
-      function_name = module.lambdas["family-directory"].qualified_arn
+      function_arn  = module.lambdas["family-directory"].invoke_arn
+      function_name = module.lambdas["family-directory"].function_name
       auth_required = true
     },
     {
       route_key     = "POST /api/v1/family-members/children"
-      function_arn  = module.create_child_lambda.alias_invoke_arn
-      function_name = module.create_child_lambda.qualified_arn
+      function_arn  = module.create_child_lambda.invoke_arn
+      function_name = module.create_child_lambda.function_name
       auth_required = true
     },
     {
       route_key     = "PUT /api/v1/family-members/{memberId}/password"
-      function_arn  = module.reset_child_password_lambda.alias_invoke_arn
-      function_name = module.reset_child_password_lambda.qualified_arn
+      function_arn  = module.reset_child_password_lambda.invoke_arn
+      function_name = module.reset_child_password_lambda.function_name
       auth_required = true
     },
     {
       route_key     = "POST /api/v1/family-members/parents"
-      function_arn  = module.parent_account_lambdas["create-parent"].alias_invoke_arn
-      function_name = module.parent_account_lambdas["create-parent"].qualified_arn
+      function_arn  = module.parent_account_lambdas["create-parent"].invoke_arn
+      function_name = module.parent_account_lambdas["create-parent"].function_name
       auth_required = true
     },
     {
       route_key     = "POST /api/v1/parent-activations"
-      function_arn  = module.parent_account_lambdas["activate-parent"].alias_invoke_arn
-      function_name = module.parent_account_lambdas["activate-parent"].qualified_arn
+      function_arn  = module.parent_account_lambdas["activate-parent"].invoke_arn
+      function_name = module.parent_account_lambdas["activate-parent"].function_name
       auth_required = true
     },
     {
       route_key     = "POST /api/v1/family-members/{memberId}/welcome-email-resends"
-      function_arn  = module.parent_account_lambdas["pending-parent-actions"].alias_invoke_arn
-      function_name = module.parent_account_lambdas["pending-parent-actions"].qualified_arn
+      function_arn  = module.parent_account_lambdas["pending-parent-actions"].invoke_arn
+      function_name = module.parent_account_lambdas["pending-parent-actions"].function_name
       auth_required = true
     },
     {
       route_key     = "PUT /api/v1/family-members/{memberId}/pending-email"
-      function_arn  = module.parent_account_lambdas["pending-parent-actions"].alias_invoke_arn
-      function_name = module.parent_account_lambdas["pending-parent-actions"].qualified_arn
+      function_arn  = module.parent_account_lambdas["pending-parent-actions"].invoke_arn
+      function_name = module.parent_account_lambdas["pending-parent-actions"].function_name
       auth_required = true
     },
     {
       route_key     = "DELETE /api/v1/family-members/{memberId}/pending-account"
-      function_arn  = module.parent_account_lambdas["pending-parent-actions"].alias_invoke_arn
-      function_name = module.parent_account_lambdas["pending-parent-actions"].qualified_arn
+      function_arn  = module.parent_account_lambdas["pending-parent-actions"].invoke_arn
+      function_name = module.parent_account_lambdas["pending-parent-actions"].function_name
       auth_required = true
     },
     {
       route_key     = "GET /api/v1/security/recovery-email"
-      function_arn  = module.parent_account_lambdas["recovery-email"].alias_invoke_arn
-      function_name = module.parent_account_lambdas["recovery-email"].qualified_arn
+      function_arn  = module.parent_account_lambdas["recovery-email"].invoke_arn
+      function_name = module.parent_account_lambdas["recovery-email"].function_name
       auth_required = true
     },
     {
       route_key     = "PUT /api/v1/security/recovery-email"
-      function_arn  = module.parent_account_lambdas["recovery-email"].alias_invoke_arn
-      function_name = module.parent_account_lambdas["recovery-email"].qualified_arn
+      function_arn  = module.parent_account_lambdas["recovery-email"].invoke_arn
+      function_name = module.parent_account_lambdas["recovery-email"].function_name
       auth_required = true
     },
     {
       route_key     = "DELETE /api/v1/family-members/{memberId}"
-      function_arn  = module.parent_account_lambdas["remove-child"].alias_invoke_arn
-      function_name = module.parent_account_lambdas["remove-child"].qualified_arn
+      function_arn  = module.parent_account_lambdas["remove-child"].invoke_arn
+      function_name = module.parent_account_lambdas["remove-child"].function_name
       auth_required = true
     },
     {
       route_key     = "GET /api/v1/todos"
-      function_arn  = module.lambdas["todos"].alias_invoke_arn
-      function_name = module.lambdas["todos"].qualified_arn
+      function_arn  = module.lambdas["todos"].invoke_arn
+      function_name = module.lambdas["todos"].function_name
       auth_required = true
     },
     {
       route_key     = "POST /api/v1/todos"
-      function_arn  = module.lambdas["todos"].alias_invoke_arn
-      function_name = module.lambdas["todos"].qualified_arn
+      function_arn  = module.lambdas["todos"].invoke_arn
+      function_name = module.lambdas["todos"].function_name
       auth_required = true
     },
     {
       route_key     = "GET /api/v1/todos/history"
-      function_arn  = module.lambdas["todos"].alias_invoke_arn
-      function_name = module.lambdas["todos"].qualified_arn
+      function_arn  = module.lambdas["todos"].invoke_arn
+      function_name = module.lambdas["todos"].function_name
       auth_required = true
     },
     {
       route_key     = "GET /api/v1/todos/labels"
-      function_arn  = module.lambdas["todos"].alias_invoke_arn
-      function_name = module.lambdas["todos"].qualified_arn
+      function_arn  = module.lambdas["todos"].invoke_arn
+      function_name = module.lambdas["todos"].function_name
       auth_required = true
     },
     {
       route_key     = "POST /api/v1/todos/labels"
-      function_arn  = module.lambdas["todos"].alias_invoke_arn
-      function_name = module.lambdas["todos"].qualified_arn
+      function_arn  = module.lambdas["todos"].invoke_arn
+      function_name = module.lambdas["todos"].function_name
       auth_required = true
     },
     {
       route_key     = "PUT /api/v1/todos/{todoId}"
-      function_arn  = module.lambdas["todos"].alias_invoke_arn
-      function_name = module.lambdas["todos"].qualified_arn
+      function_arn  = module.lambdas["todos"].invoke_arn
+      function_name = module.lambdas["todos"].function_name
       auth_required = true
     },
     {
       route_key     = "PUT /api/v1/todos/{todoId}/label"
-      function_arn  = module.lambdas["todos"].alias_invoke_arn
-      function_name = module.lambdas["todos"].qualified_arn
+      function_arn  = module.lambdas["todos"].invoke_arn
+      function_name = module.lambdas["todos"].function_name
       auth_required = true
     },
     {
       route_key     = "POST /api/v1/todos/{todoId}/archives"
-      function_arn  = module.lambdas["todos"].alias_invoke_arn
-      function_name = module.lambdas["todos"].qualified_arn
+      function_arn  = module.lambdas["todos"].invoke_arn
+      function_name = module.lambdas["todos"].function_name
       auth_required = true
     },
     {
       route_key     = "POST /api/v1/todos/{todoId}/restorations"
-      function_arn  = module.lambdas["todos"].alias_invoke_arn
-      function_name = module.lambdas["todos"].qualified_arn
+      function_arn  = module.lambdas["todos"].invoke_arn
+      function_name = module.lambdas["todos"].function_name
       auth_required = true
     },
     {
       route_key     = "POST /api/v1/todos/{todoId}/reopenings"
-      function_arn  = module.lambdas["todos"].alias_invoke_arn
-      function_name = module.lambdas["todos"].qualified_arn
+      function_arn  = module.lambdas["todos"].invoke_arn
+      function_name = module.lambdas["todos"].function_name
       auth_required = true
     },
     {
       route_key     = "DELETE /api/v1/todos/{todoId}"
-      function_arn  = module.lambdas["todos"].alias_invoke_arn
-      function_name = module.lambdas["todos"].qualified_arn
+      function_arn  = module.lambdas["todos"].invoke_arn
+      function_name = module.lambdas["todos"].function_name
       auth_required = true
     },
     {
       route_key     = "POST /api/v1/todos/{todoId}/completions"
-      function_arn  = module.lambdas["todos"].alias_invoke_arn
-      function_name = module.lambdas["todos"].qualified_arn
+      function_arn  = module.lambdas["todos"].invoke_arn
+      function_name = module.lambdas["todos"].function_name
       auth_required = true
     },
     {
       route_key     = "POST /api/v1/todos/{todoId}/missed-corrections"
-      function_arn  = module.lambdas["todos"].alias_invoke_arn
-      function_name = module.lambdas["todos"].qualified_arn
+      function_arn  = module.lambdas["todos"].invoke_arn
+      function_name = module.lambdas["todos"].function_name
       auth_required = true
     },
     {
       route_key     = "GET /api/v1/recurrence-templates"
-      function_arn  = module.lambdas["todos"].alias_invoke_arn
-      function_name = module.lambdas["todos"].qualified_arn
+      function_arn  = module.lambdas["todos"].invoke_arn
+      function_name = module.lambdas["todos"].function_name
       auth_required = true
     },
     {
       route_key     = "POST /api/v1/recurrence-templates"
-      function_arn  = module.lambdas["todos"].alias_invoke_arn
-      function_name = module.lambdas["todos"].qualified_arn
+      function_arn  = module.lambdas["todos"].invoke_arn
+      function_name = module.lambdas["todos"].function_name
       auth_required = true
     },
     {
       route_key     = "PUT /api/v1/recurrence-templates/{templateId}"
-      function_arn  = module.lambdas["todos"].alias_invoke_arn
-      function_name = module.lambdas["todos"].qualified_arn
+      function_arn  = module.lambdas["todos"].invoke_arn
+      function_name = module.lambdas["todos"].function_name
       auth_required = true
     },
     {
       route_key     = "DELETE /api/v1/recurrence-templates/{templateId}"
-      function_arn  = module.lambdas["todos"].alias_invoke_arn
-      function_name = module.lambdas["todos"].qualified_arn
+      function_arn  = module.lambdas["todos"].invoke_arn
+      function_name = module.lambdas["todos"].function_name
       auth_required = true
     },
   ]
@@ -634,13 +634,13 @@ resource "aws_cloudwatch_event_rule" "daily_recurrence" {
 resource "aws_cloudwatch_event_target" "daily_recurrence" {
   rule      = aws_cloudwatch_event_rule.daily_recurrence.name
   target_id = "daily-recurrence"
-  arn       = module.lambdas["recurrence"].qualified_arn
+  arn       = module.lambdas["recurrence"].function_arn
 }
 
 resource "aws_lambda_permission" "daily_recurrence_eventbridge" {
   statement_id  = "AllowDailyRecurrenceEventBridge"
   action        = "lambda:InvokeFunction"
-  function_name = module.lambdas["recurrence"].qualified_arn
+  function_name = module.lambdas["recurrence"].function_name
   principal     = "events.amazonaws.com"
   source_arn    = aws_cloudwatch_event_rule.daily_recurrence.arn
 }
